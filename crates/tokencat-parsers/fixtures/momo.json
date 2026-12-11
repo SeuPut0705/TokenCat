@@ -1,0 +1,12 @@
+{
+  "kind": "momo.worktrees/1",
+  "generatedAt": "2026-06-30T13:10:00Z",
+  "worktrees": [
+    {"kind":"folder","path":"/private/path","sessions":[
+      {"session":"15face0001","state":"working","title":"PRIVATE_PROMPT","lastActivity":"2023-05-01T12:00:00Z"},
+      {"session":"15face0002","state":"saved","title":"PRIVATE_REPLY","lastActivity":"2023-05-01T12:00:01Z"}]},
+    {"kind":"worktree","sessions":[
+      {"session":"15face0003","state":"blocked","lastActivity":"2023-05-01T12:00:02Z"},
+      {"session":"15face0004","state":"working"}]}
+  ]
+}

@@ -1,0 +1,7 @@
+{"type":"session_meta","timestamp":"2023-05-01T12:01:00Z","payload":{"id":"child","timestamp":"2023-05-01T12:01:00Z"}}
+{"type":"session_meta","timestamp":"2023-05-01T12:01:00Z","payload":{"id":"parent","timestamp":"2023-05-01T12:00:00Z"}}
+{"type":"event_msg","timestamp":"2023-05-01T12:01:01Z","payload":{"type":"task_started","started_at":"2023-05-01T12:00:01Z"}}
+{"type":"event_msg","timestamp":"2023-05-01T12:01:02Z","payload":{"type":"token_count","info":{"total_token_usage":{"output_tokens":40}}}}
+{"type":"event_msg","timestamp":"2023-05-01T12:01:03Z","payload":{"type":"task_complete"}}
+{"type":"event_msg","timestamp":"2023-05-01T12:01:04Z","payload":{"type":"task_started","started_at":"2023-05-01T12:01:04Z"}}
+{"type":"event_msg","timestamp":"2023-05-01T12:01:05Z","payload":{"type":"token_count","info":{"total_token_usage":{"output_tokens":45}}}}

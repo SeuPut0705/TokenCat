@@ -1,0 +1,6 @@
+{"type":"session_meta","timestamp":"2023-05-01T12:00:00Z","payload":{"id":"codex-1","cwd":"/private/path","instructions":"PRIVATE_INSTRUCTIONS"}}
+{"type":"turn_context","timestamp":"2023-05-01T12:00:01Z","payload":{"model":"gpt-5","approval_policy":"on-request"}}
+{"type":"event_msg","timestamp":"2023-05-01T12:00:02Z","payload":{"type":"agent_message","message":"PRIVATE_REPLY"}}
+{"type":"event_msg","timestamp":"2023-05-01T12:00:03Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":80,"output_tokens":25,"reasoning_output_tokens":7},"last_token_usage":{"output_tokens":10}}}}
+{"type":"event_msg","timestamp":"2023-05-01T12:00:04Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":80,"output_tokens":25,"reasoning_output_tokens":7},"last_token_usage":{"output_tokens":10}}}}
+{"type":"event_msg","timestamp":"2023-05-01T12:00:05Z","payload":{"type":"task_complete","duration_ms":5000,"last_agent_message":"PRIVATE_REPLY"}}

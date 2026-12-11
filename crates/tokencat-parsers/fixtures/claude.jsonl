@@ -1,0 +1,5 @@
+{"type":"user","timestamp":"2023-05-01T12:00:00Z","sessionId":"claude-1","uuid":"u1","message":{"content":"PRIVATE_PROMPT"}}
+{"type":"assistant","timestamp":"2023-05-01T12:00:01Z","sessionId":"claude-1","uuid":"a1","message":{"id":"msg-1","model":"claude-sonnet-4-5","content":[{"type":"thinking","thinking":"PRIVATE_REASONING"}],"usage":{"input_tokens":12,"output_tokens":2,"cache_read_input_tokens":5,"cache_creation_input_tokens":3}}}
+{"type":"assistant","timestamp":"2023-05-01T12:00:02Z","sessionId":"claude-1","uuid":"a2","message":{"id":"msg-1","model":"claude-sonnet-4-5","content":[{"type":"text","text":"PRIVATE_REPLY"}],"stop_reason":"end_turn","usage":{"input_tokens":12,"output_tokens":8,"cache_read_input_tokens":5,"cache_creation_input_tokens":3}}}
+{"type":"assistant","timestamp":"2023-05-01T12:00:03Z","sessionId":"claude-1","isSidechain":true,"message":{"id":"child-msg","model":"claude-haiku-4-5","usage":{"output_tokens":4}}}
+{"type":"assistant","sessionId":"claude-1","message":{"id":"undated","usage":{"output_tokens":10000}}}
