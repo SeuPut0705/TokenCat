@@ -7,7 +7,7 @@ use std::time::Instant;
 use tauri::utils::assets::AssetKey;
 use tokencat_daemon::core::{APP_VERSION, CatMood};
 
-use crate::tray;
+use crate::{metrics, tray, widget};
 
 /// Product name and bundle identifier the updater and installers rely on.
 const PRODUCT_NAME: &str = "TokenCat";
@@ -148,11 +148,44 @@ fn app_checks() -> Result<Vec<String>, String> {
     if sample != "TokenCat · 3 active · 86 tok/s" {
         return Err(format!("unexpected tray tooltip `{sample}`"));
     }
+    let title = tray::title(5, Some(128.4));
+    if title.as_deref() != Some(" 5 · 128t/s") || tray::title(2, None).as_deref() != Some(" 2") {
+        return Err(format!("unexpected menu bar title {title:?}"));
+    }
+    if tray::title(0, None).is_some() {
+        return Err("the menu bar shows a status with no active session".into());
+    }
     checks.push(format!(
-        "tray: {} distinct mood icons ({:?} … {:?}), tooltip `{sample}`",
+        "tray: {} distinct mood icons ({:?} … {:?}), tooltip `{sample}`, menu bar title `{}`",
         tray::MOODS.len(),
         CatMood::Sleeping,
-        CatMood::Alert
+        CatMood::Alert,
+        title.unwrap_or_default().trim()
+    ));
+
+    if !config.app.macos_private_api {
+        return Err(
+            "`app.macOSPrivateApi` is off: the widget would not be transparent on macOS".into(),
+        );
+    }
+    checks.push(format!(
+        "widget: `{}` {}×{} pill at `{}`, shown by default: {}",
+        widget::WIDGET_WINDOW,
+        widget::SIZE.0,
+        widget::SIZE.1,
+        widget::WIDGET_URL,
+        widget::Prefs::default().is_visible()
+    ));
+
+    let sample = metrics::Sampler::new().sample();
+    if sample.ram_percent == 0 || sample.ram_percent > 100 || sample.disk_percent > 100 {
+        return Err(format!("implausible system metrics {sample:?}"));
+    }
+    checks.push(format!(
+        "metrics: RAM {}% · DISK {}% sampled every {}s",
+        sample.ram_percent,
+        sample.disk_percent,
+        metrics::INTERVAL.as_secs()
     ));
     Ok(checks)
 }

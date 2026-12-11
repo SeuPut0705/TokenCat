@@ -1,16 +1,18 @@
-//! The native tray icon: a pixel cat head drawn in code per [`CatMood`], a live tooltip and the context menu.
+//! The native tray icon: a pixel cat head drawn in code per [`CatMood`], a live tooltip, the context menu and —
+//! in the macOS menu bar — a live status text beside the icon.
 
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder};
+use tauri::menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Manager, Position, Rect, Size, Wry};
 use tokencat_daemon::core::{CatMood, HubSnapshot, Language};
 
 use crate::app::AppState;
-use crate::{commands, window};
+use crate::{commands, widget, window};
 
 pub const TRAY_ID: &str = "tokencat";
 const MENU_TOGGLE: &str = "toggle";
+const MENU_WIDGET: &str = "widget";
 const MENU_CHECK_UPDATE: &str = "check-update";
 const MENU_QUIT: &str = "quit";
 
@@ -163,16 +165,46 @@ pub fn tooltip(language: Language, active: usize, measured_tps: Option<f64>) -> 
     }
 }
 
-fn menu(app: &AppHandle, language: Language) -> tauri::Result<Menu<Wry>> {
+/// The status text beside the menu bar icon (macOS): ` 5 · 128t/s` while sessions are active and their speed is
+/// measured, ` 2` when it is not, and nothing while no session is active. The speed is never invented.
+pub fn title(active: usize, measured_tps: Option<f64>) -> Option<String> {
+    if active == 0 {
+        return None;
+    }
+    Some(match measured_tps {
+        Some(tps) if tps >= 10.0 => format!(" {active} · {tps:.0}t/s"),
+        Some(tps) => format!(" {active} · {tps:.1}t/s"),
+        None => format!(" {active}"),
+    })
+}
+
+/// The label of the menu's mini widget check item.
+pub fn widget_label(language: Language) -> &'static str {
+    match language {
+        Language::Ko => "미니 위젯 표시",
+        Language::En => "Show mini widget",
+    }
+}
+
+/// The context menu in the saved language, with the widget item checked while the widget is shown.
+fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let (language, widget_shown) = app
+        .state::<AppState>()
+        .with(|shared| (shared.config.language, shared.widget.is_visible()));
     let (toggle, check, quit) = match language {
         Language::Ko => ("열기/숨기기", "업데이트 확인", "종료"),
         Language::En => ("Show / Hide", "Check for updates", "Quit TokenCat"),
     };
     let toggle = MenuItemBuilder::with_id(MENU_TOGGLE, toggle).build(app)?;
+    let widget = CheckMenuItemBuilder::with_id(MENU_WIDGET, widget_label(language))
+        .checked(widget_shown)
+        .build(app)?;
     let check = MenuItemBuilder::with_id(MENU_CHECK_UPDATE, check).build(app)?;
     let quit = MenuItemBuilder::with_id(MENU_QUIT, quit).build(app)?;
     MenuBuilder::new(app)
         .item(&toggle)
+        .item(&widget)
+        .separator()
         .item(&check)
         .separator()
         .item(&quit)
@@ -180,14 +212,18 @@ fn menu(app: &AppHandle, language: Language) -> tauri::Result<Menu<Wry>> {
 }
 
 /// Creates the tray icon. Left click toggles the window; right click opens the menu.
-pub fn create(app: &AppHandle, language: Language) -> tauri::Result<()> {
+pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    let language = app
+        .state::<AppState>()
+        .with(|shared| shared.config.language);
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon(CatMood::Sleeping))
         .tooltip(tooltip(language, 0, None))
-        .menu(&menu(app, language)?)
+        .menu(&menu(app)?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_TOGGLE => window::toggle(app),
+            MENU_WIDGET => widget::toggle(app),
             MENU_CHECK_UPDATE => commands::check_update_from_tray(app.clone()),
             MENU_QUIT => crate::app::quit(app.clone()),
             _ => {}
@@ -197,12 +233,15 @@ pub fn create(app: &AppHandle, language: Language) -> tauri::Result<()> {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 position,
+                rect,
                 ..
             } = event
             {
                 let app = tray.app_handle();
+                // Hang the flyout from the middle of the icon (with its status text, the macOS item is wide).
+                let x = centre_x(&rect).unwrap_or(position.x);
                 app.state::<AppState>()
-                    .with(|shared| shared.tray_anchor = Some((position.x, position.y)));
+                    .with(|shared| shared.tray_anchor = Some((x, position.y)));
                 window::toggle(app);
             }
         })
@@ -210,17 +249,35 @@ pub fn create(app: &AppHandle, language: Language) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Re-labels the menu and tooltip after a language change.
-pub fn set_language(app: &AppHandle, language: Language) {
+/// The horizontal middle of the tray icon, in physical screen pixels.
+fn centre_x(rect: &Rect) -> Option<f64> {
+    match (&rect.position, &rect.size) {
+        (Position::Physical(position), Size::Physical(size)) => {
+            Some(f64::from(position.x) + f64::from(size.width) / 2.0)
+        }
+        _ => None,
+    }
+}
+
+/// Rebuilds the menu from the saved language and the widget's visibility.
+pub fn refresh_menu(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
-    match menu(app, language) {
+    match menu(app) {
         Ok(menu) => {
             let _ = tray.set_menu(Some(menu));
         }
         Err(err) => tracing::warn!(%err, "cannot rebuild the tray menu"),
     }
+}
+
+/// Re-labels the menu and tooltip after a language change.
+pub fn set_language(app: &AppHandle, language: Language) {
+    refresh_menu(app);
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
     let (active, tps) = app
         .state::<AppState>()
         .with(|shared| shared.last_tray)
@@ -254,6 +311,11 @@ pub fn update(app: &AppHandle, snapshot: &HubSnapshot) {
         snapshot.active_session_count,
         snapshot.aggregate_measured_tps,
     )));
+    #[cfg(target_os = "macos")]
+    let _ = tray.set_title(title(
+        snapshot.active_session_count,
+        snapshot.aggregate_measured_tps,
+    ));
 }
 
 /// Shows the idle state when the hub is not running.
@@ -267,6 +329,8 @@ pub fn reset(app: &AppHandle) {
     });
     let _ = tray.set_icon(Some(icon(CatMood::Sleeping)));
     let _ = tray.set_tooltip(Some(tooltip(language, 0, None)));
+    #[cfg(target_os = "macos")]
+    let _ = tray.set_title(title(0, None));
 }
 
 #[cfg(test)]
@@ -297,5 +361,24 @@ mod tests {
             tooltip(Language::En, 1, Some(4.3)),
             "TokenCat · 1 active · 4.3 tok/s"
         );
+    }
+
+    #[test]
+    fn menu_bar_title_never_invents_a_speed() {
+        assert_eq!(title(0, None), None);
+        assert_eq!(title(0, Some(12.0)), None);
+        assert_eq!(title(2, None).as_deref(), Some(" 2"));
+        assert_eq!(title(5, Some(128.4)).as_deref(), Some(" 5 · 128t/s"));
+        assert_eq!(title(1, Some(4.3)).as_deref(), Some(" 1 · 4.3t/s"));
+    }
+
+    #[test]
+    fn tray_icon_centre_comes_from_its_physical_rect() {
+        let rect = Rect {
+            position: tauri::PhysicalPosition::new(1800, 0).into(),
+            size: tauri::PhysicalSize::new(96_u32, 48_u32).into(),
+        };
+        assert_eq!(centre_x(&rect), Some(1848.0));
+        assert_eq!(centre_x(&Rect::default()), None);
     }
 }

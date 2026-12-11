@@ -27,7 +27,10 @@ tokencat-daemon = { path = "../../crates/tokencat-daemon" }
 
 serde.workspace = true
 serde_json.workspace = true
-tauri = { version = "2", features = ["tray-icon"] }
+# Disks and the CPU / memory totals only; no process, network or component probing.
+sysinfo = { version = "0.40", default-features = false, features = ["disk", "system"] }
+# `macos-private-api` lets the mini widget's window be transparent on macOS (`app.macOSPrivateApi`).
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-single-instance = "2"
 tokio.workspace = true
 tracing.workspace = true

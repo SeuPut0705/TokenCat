@@ -1,5 +1,5 @@
-//! TokenCat v2 desktop app: a native tray icon and a flyout / dashboard window over the embedded central hub
-//! (`tokencat-daemon`).
+//! TokenCat v2 desktop app: a native tray icon (a menu bar item on macOS), a flyout / dashboard window and a
+//! floating mini widget over the embedded central hub (`tokencat-daemon`).
 //!
 //! Command line (the release and updater contract):
 //!
@@ -15,9 +15,11 @@
 
 mod app;
 mod commands;
+mod metrics;
 mod self_test;
 mod tray;
 mod update;
+mod widget;
 mod window;
 
 use std::process::ExitCode;

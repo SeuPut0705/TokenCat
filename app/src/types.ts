@@ -136,6 +136,19 @@ export interface HubStatus {
   expanded: boolean;
 }
 
+/** Whole-system load in percent, sampled by the shell every two seconds (`get_system_metrics`). */
+export interface SystemMetrics {
+  cpu_percent: number;
+  ram_percent: number;
+  disk_percent: number;
+}
+
+/** Looks kept per computer rather than in the hub's config; every window follows a change to them. */
+export interface UiPrefs {
+  theme: "system" | "light" | "dark";
+  skin: "snow" | "cheese" | "tuxedo" | "calico";
+}
+
 export type UpdateStage = "downloading" | "installing" | "restarting";
 
 export interface UpdateCheckResult {

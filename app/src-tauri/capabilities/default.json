@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main TokenCat window: events, window dragging and the app's own commands.",
-  "windows": ["main"],
+  "description": "The TokenCat windows (flyout / dashboard and the mini widget): events, window dragging and the app's own commands.",
+  "windows": ["main", "widget"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
