@@ -11,7 +11,7 @@ pub mod watcher;
 
 pub use momo::{CommandRunner, MomoCollector};
 pub use tokencat_core;
-pub use watcher::FileWatcherCollector;
+pub use watcher::{FileWatcherCollector, ScanLimits};
 
 #[cfg(test)]
 mod tests;

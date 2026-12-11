@@ -26,10 +26,11 @@ use serde_json::{Value, json};
 use thiserror::Error;
 use tokencat_core::{
     APP_VERSION, CentralHub, Collector, CollectorContext, CollectorError, CollectorHealth,
-    DEFAULT_BIND_ADDR, HubConfig, HubSnapshot, IngestEvent, SourceKind,
+    DEFAULT_BIND_ADDR, HubConfig, HubSnapshot, IngestEvent, SNAPSHOT_MIN_INTERVAL, SnapshotFeed,
+    SourceKind,
 };
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::events::normalize_events_payload;
@@ -380,26 +381,22 @@ fn snapshot_event(snapshot: &HubSnapshot) -> Event {
 }
 
 async fn stream(State(st): State<AppState>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    // Subscribe before taking the initial snapshot so no change in between is lost.
-    let rx = st.hub.subscribe();
+    // Subscribe before taking the initial snapshot so no change in between is lost. Bursts are coalesced
+    // to the newest snapshot at most every SNAPSHOT_MIN_INTERVAL.
+    let mut feed = SnapshotFeed::new(&st.hub, SNAPSHOT_MIN_INTERVAL);
     let initial = st.hub.snapshot();
+    feed.mark_delivered();
     let events = futures_util::stream::unfold(
-        (Some(initial), rx, st.hub.clone(), st.shutdown.clone()),
-        |(pending, mut rx, hub, shutdown)| async move {
+        (Some(initial), feed, st.shutdown.clone()),
+        |(pending, mut feed, shutdown)| async move {
             if let Some(snapshot) = pending {
-                return Some((Ok(snapshot_event(&snapshot)), (None, rx, hub, shutdown)));
+                return Some((Ok(snapshot_event(&snapshot)), (None, feed, shutdown)));
             }
-            let next = tokio::select! {
+            let snapshot = tokio::select! {
                 () = shutdown.cancelled() => return None,
-                next = rx.recv() => next,
+                next = feed.next() => next?,
             };
-            let snapshot = match next {
-                Ok(snapshot) => snapshot,
-                // Slow client: skip straight to the current state.
-                Err(broadcast::error::RecvError::Lagged(_)) => hub.snapshot(),
-                Err(broadcast::error::RecvError::Closed) => return None,
-            };
-            Some((Ok(snapshot_event(&snapshot)), (None, rx, hub, shutdown)))
+            Some((Ok(snapshot_event(&snapshot)), (None, feed, shutdown)))
         },
     );
     Sse::new(events).keep_alive(KeepAlive::default())

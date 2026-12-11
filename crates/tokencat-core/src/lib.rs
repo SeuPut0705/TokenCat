@@ -19,12 +19,14 @@
 //!    computes the aggregate mood in every [`model::HubSnapshot`].
 
 pub mod error;
+pub mod feed;
 pub mod hub;
 pub mod model;
 pub mod pricing;
 pub mod traits;
 
 pub use error::CoreError;
+pub use feed::{SNAPSHOT_MIN_INTERVAL, SnapshotFeed};
 pub use hub::CentralHub;
 pub use model::*;
 pub use traits::{

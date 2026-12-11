@@ -10,6 +10,17 @@
 //!   speed) only for pids no session-aware session covers.
 //! - Token counts and speeds are only ever copied from events, never invented. Daily totals count each
 //!   token once: cumulative upserts contribute only their increase over what the hub already had.
+//!
+//! Recency rules (the live list shows what is happening now, not every log file on disk):
+//!
+//! - Busy sessions without activity for `idle_timeout_secs` become idle, even when their last event is
+//!   replayed history.
+//! - Sessions that are not busy and saw no activity for `stale_timeout_secs` leave the live list. OS-only
+//!   stubs are dropped; session-aware sessions are *retired*: kept off the list (bounded by
+//!   [`RETIRED_CAPACITY`]) so that a session coming back resumes its cumulative usage instead of counting
+//!   it again as today's tokens. Replayed history still counts toward the day it happened.
+//! - The snapshot shows every busy or waiting session plus at most [`MAX_RECENT_SESSIONS`] others, newest
+//!   first, and folds OS-only stubs of the same executable and endpoint (helper processes) into one row.
 
 use std::collections::BTreeMap;
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -31,6 +42,10 @@ pub const HYPER_SESSION_COUNT: usize = 3;
 pub const HYPER_TPS: f64 = 120.0;
 
 const BROADCAST_CAPACITY: usize = 64;
+/// Not-busy sessions the snapshot lists besides every busy or waiting one.
+pub const MAX_RECENT_SESSIONS: usize = 15;
+/// Retired sessions remembered so a returning session does not count its cumulative usage twice.
+pub const RETIRED_CAPACITY: usize = 4096;
 
 /// Thread-safe session hub. Share it as `Arc<CentralHub>`.
 #[derive(Debug)]
@@ -38,11 +53,14 @@ pub struct CentralHub {
     config: HubConfig,
     state: RwLock<HubState>,
     tx: broadcast::Sender<HubSnapshot>,
+    clock: fn() -> DateTime<Utc>,
 }
 
 #[derive(Debug, Default)]
 struct HubState {
     sessions: BTreeMap<String, SessionRecord>,
+    /// Sessions that left the live list; see the module docs.
+    retired: BTreeMap<String, SessionRecord>,
     collectors: BTreeMap<String, CollectorHealth>,
     update: Option<UpdateInfo>,
     daily: DailyTotals,
@@ -97,11 +115,17 @@ impl DailyTotals {
 
 impl CentralHub {
     pub fn new(config: HubConfig) -> Self {
+        Self::with_clock(config, Utc::now)
+    }
+
+    /// A hub that judges recency against `clock` instead of the system time (for tests and replays).
+    pub fn with_clock(config: HubConfig, clock: fn() -> DateTime<Utc>) -> Self {
         let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
         Self {
             config,
             state: RwLock::new(HubState::default()),
             tx,
+            clock,
         }
     }
 
@@ -116,24 +140,33 @@ impl CentralHub {
 
     /// The current state.
     pub fn snapshot(&self) -> HubSnapshot {
-        self.read().snapshot(Utc::now())
+        self.read().snapshot((self.clock)(), &self.config)
     }
 
-    /// One session by id, as the snapshot would show it.
+    /// One session by id, as the snapshot would show it; also finds sessions retired from the live list.
     pub fn session(&self, id: &str) -> Option<SessionRecord> {
-        self.read().sessions.get(id).map(present_session)
+        let state = self.read();
+        state
+            .sessions
+            .get(id)
+            .or_else(|| state.retired.get(id))
+            .map(present_session)
     }
 
     /// Applies one event. Returns whether anything changed (and a snapshot was broadcast).
     pub fn ingest(&self, event: IngestEvent) -> bool {
+        let now = (self.clock)();
         let snapshot = {
             let mut state = self.write();
-            if !state.apply(event) {
+            if !state.apply(event, now, &self.config) {
                 return false;
             }
-            state.snapshot(Utc::now())
+            // Building a snapshot clones every listed session: skip it when nobody listens.
+            if self.tx.receiver_count() == 0 {
+                return true;
+            }
+            state.snapshot(now, &self.config)
         };
-        // No subscribers is fine: the UI may not be open.
         let _ = self.tx.send(snapshot);
         true
     }
@@ -147,7 +180,7 @@ impl CentralHub {
             if !state.tick(now, &self.config) {
                 return false;
             }
-            state.snapshot(Utc::now())
+            state.snapshot((self.clock)(), &self.config)
         };
         let _ = self.tx.send(snapshot);
         true
@@ -242,6 +275,30 @@ fn new_record(id: &str, provider: ProviderKind, at: DateTime<Utc>) -> SessionRec
     }
 }
 
+fn secs(value: u64) -> chrono::Duration {
+    chrono::Duration::seconds(i64::try_from(value).unwrap_or(i64::MAX))
+}
+
+/// Busy sessions quiet for the idle timeout are idle, however old the event that last made them busy.
+fn settle_idle(rec: &mut SessionRecord, now: DateTime<Utc>, config: &HubConfig) -> bool {
+    if rec.state.is_busy() && now - rec.last_activity_at >= secs(config.idle_timeout_secs) {
+        rec.state = ActivityState::Idle;
+        rec.updated_at = rec.updated_at.max(now);
+        return true;
+    }
+    false
+}
+
+/// Whether a session no longer belongs on the live list.
+fn is_stale(rec: &SessionRecord, now: DateTime<Utc>, config: &HubConfig) -> bool {
+    !rec.state.is_busy() && now - rec.last_activity_at >= secs(config.stale_timeout_secs)
+}
+
+/// Busy or waiting: always listed.
+fn needs_attention(rec: &SessionRecord) -> bool {
+    rec.state.is_busy() || rec.state == ActivityState::Waiting
+}
+
 fn non_empty(value: Option<String>) -> Option<String> {
     value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
 }
@@ -252,12 +309,40 @@ fn touch(record: &mut SessionRecord, at: DateTime<Utc>) {
 }
 
 impl HubState {
-    fn apply(&mut self, event: IngestEvent) -> bool {
-        match event {
+    fn apply(&mut self, event: IngestEvent, now: DateTime<Utc>, config: &HubConfig) -> bool {
+        let session = match &event {
+            IngestEvent::SessionUpsert(u) => Some(u.session_id.trim().to_owned()),
+            IngestEvent::UsageDelta(d) => Some(d.session_id.trim().to_owned()),
+            IngestEvent::SessionEnded(e) => Some(e.session_id.trim().to_owned()),
+            _ => None,
+        };
+        if let Some(id) = &session
+            && let Some(rec) = self.retired.remove(id)
+        {
+            self.sessions.insert(id.clone(), rec);
+        }
+        let changed = match event {
             IngestEvent::SessionUpsert(upsert) => self.apply_upsert(upsert),
             IngestEvent::UsageDelta(delta) => self.apply_delta(delta),
             IngestEvent::SessionEnded(ended) => self.apply_ended(ended),
             IngestEvent::OsLlmActivity(activity) => self.apply_os_activity(activity),
+            other => return self.apply_status(other),
+        };
+        // Replayed history settles at once instead of flashing onto the live list until the next tick.
+        // Its usage has already counted toward the day it happened.
+        if let Some(id) = &session
+            && let Some(rec) = self.sessions.get_mut(id)
+        {
+            settle_idle(rec, now, config);
+            if is_stale(rec, now, config) {
+                self.retire(id);
+            }
+        }
+        changed
+    }
+
+    fn apply_status(&mut self, event: IngestEvent) -> bool {
+        match event {
             IngestEvent::CollectorHeartbeat(health) => {
                 self.collectors.insert(health.name.clone(), health);
                 true
@@ -266,6 +351,29 @@ impl HubState {
                 self.update = Some(info);
                 true
             }
+            _ => false,
+        }
+    }
+
+    /// Moves a session off the live list, dropping OS-only stubs and the oldest retirees beyond capacity.
+    fn retire(&mut self, id: &str) {
+        let Some(rec) = self.sessions.remove(id) else {
+            return;
+        };
+        if rec.is_os_only() {
+            return;
+        }
+        self.retired.insert(rec.id.clone(), rec);
+        while self.retired.len() > RETIRED_CAPACITY {
+            let oldest = self
+                .retired
+                .values()
+                .min_by_key(|r| r.last_activity_at)
+                .map(|r| r.id.clone());
+            match oldest {
+                Some(id) => self.retired.remove(&id),
+                None => break,
+            };
         }
     }
 
@@ -463,35 +571,71 @@ impl HubState {
 
     fn tick(&mut self, now: DateTime<Utc>, config: &HubConfig) -> bool {
         let mut changed = self.daily.roll_to(local_day(now));
-        let idle_after =
-            chrono::Duration::seconds(i64::try_from(config.idle_timeout_secs).unwrap_or(i64::MAX));
-        let stale_after =
-            chrono::Duration::seconds(i64::try_from(config.stale_timeout_secs).unwrap_or(i64::MAX));
-
         for rec in self.sessions.values_mut() {
-            if rec.state.is_busy() && now - rec.last_activity_at >= idle_after {
-                rec.state = ActivityState::Idle;
-                rec.updated_at = rec.updated_at.max(now);
-                changed = true;
-            }
+            changed |= settle_idle(rec, now, config);
         }
-        let before = self.sessions.len();
-        self.sessions.retain(|_, rec| {
-            let ephemeral =
-                rec.is_os_only() || matches!(rec.state, ActivityState::Done | ActivityState::Error);
-            !(ephemeral && now - rec.last_activity_at >= stale_after)
-        });
-        changed || self.sessions.len() != before
+        let stale: Vec<String> = self
+            .sessions
+            .values()
+            .filter(|rec| is_stale(rec, now, config))
+            .map(|rec| rec.id.clone())
+            .collect();
+        for id in &stale {
+            self.retire(id);
+        }
+        changed || !stale.is_empty()
     }
 
-    fn snapshot(&self, now: DateTime<Utc>) -> HubSnapshot {
-        let mut sessions: Vec<SessionRecord> =
-            self.sessions.values().map(present_session).collect();
-        sessions.sort_by(|a, b| {
+    /// The live list: busy or waiting sessions first, then the newest others up to
+    /// [`MAX_RECENT_SESSIONS`]; OS-only helper processes folded into one row each.
+    fn listed_sessions(&self, now: DateTime<Utc>, config: &HubConfig) -> Vec<SessionRecord> {
+        let mut rows: Vec<SessionRecord> = Vec::new();
+        let mut os_rows: BTreeMap<(String, String, Option<String>), usize> = BTreeMap::new();
+        let mut live: Vec<&SessionRecord> = self
+            .sessions
+            .values()
+            .filter(|rec| !is_stale(rec, now, config))
+            .collect();
+        // Newest first so a folded OS row keeps its latest process and activity.
+        live.sort_by(|a, b| {
             b.last_activity_at
                 .cmp(&a.last_activity_at)
                 .then_with(|| a.id.cmp(&b.id))
         });
+        for rec in live {
+            if rec.is_os_only()
+                && let Some(process) = &rec.process
+            {
+                let key = (
+                    process.host_env.key(),
+                    process.short_name(),
+                    rec.remote_endpoint.clone(),
+                );
+                if let Some(&at) = os_rows.get(&key) {
+                    let row = &mut rows[at];
+                    if rec.state.is_busy() && !row.state.is_busy() {
+                        row.state = rec.state;
+                    }
+                    row.started_at = row.started_at.min(rec.started_at);
+                    continue;
+                }
+                os_rows.insert(key, rows.len());
+            }
+            rows.push(present_session(rec));
+        }
+        rows.sort_by(|a, b| {
+            needs_attention(b)
+                .cmp(&needs_attention(a))
+                .then_with(|| b.last_activity_at.cmp(&a.last_activity_at))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let attention = rows.iter().filter(|r| needs_attention(r)).count();
+        rows.truncate(attention + MAX_RECENT_SESSIONS);
+        rows
+    }
+
+    fn snapshot(&self, now: DateTime<Utc>, config: &HubConfig) -> HubSnapshot {
+        let sessions = self.listed_sessions(now, config);
         HubSnapshot {
             schema_version: SNAPSHOT_SCHEMA_VERSION,
             app_version: APP_VERSION.to_owned(),
@@ -522,7 +666,7 @@ mod tests {
     }
 
     fn hub() -> CentralHub {
-        CentralHub::new(HubConfig::default())
+        CentralHub::with_clock(HubConfig::default(), t0)
     }
 
     fn os(pid: u32, name: &str, active: bool, at: DateTime<Utc>) -> IngestEvent {
@@ -741,12 +885,12 @@ mod tests {
 
         assert!(hub.tick(t0() + Duration::seconds(cfg.stale_timeout_secs as i64)));
         let snap = hub.snapshot();
-        assert_eq!(
-            snap.sessions.len(),
-            1,
-            "OS stub expires; session-aware idle session stays"
+        assert!(
+            snap.sessions.is_empty(),
+            "OS stub expires; the idle session leaves the live list"
         );
-        assert_eq!(snap.sessions[0].id, "s");
+        assert_eq!(snap.active_session_count, 0);
+        assert!(hub.session("s").is_some(), "but stays retrievable");
     }
 
     #[test]
@@ -868,6 +1012,139 @@ mod tests {
         u.label = Some("  fix\nbug  ".into());
         hub.ingest(IngestEvent::SessionUpsert(u));
         assert_eq!(hub.session("m").unwrap().label, "fix bug");
+    }
+
+    fn tokens(output_tokens: u64) -> Option<TokenUsage> {
+        Some(TokenUsage {
+            output_tokens,
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn history_from_earlier_today_counts_tokens_without_cluttering_the_list() {
+        let hub = hub();
+        // A log scan replays 250 sessions that worked three hours ago.
+        for i in 0..250 {
+            let mut u = upsert(
+                SourceKind::LogParser,
+                &format!("old-{i}"),
+                t0() - Duration::hours(3),
+            );
+            u.state = Some(ActivityState::Working);
+            u.usage = tokens(10);
+            hub.ingest(IngestEvent::SessionUpsert(u));
+        }
+        let mut live = upsert(SourceKind::LogParser, "live", t0());
+        live.state = Some(ActivityState::Working);
+        live.usage = tokens(5);
+        hub.ingest(IngestEvent::SessionUpsert(live));
+
+        let snap = hub.snapshot();
+        assert_eq!(
+            snap.total_tokens_today, 2505,
+            "history still counts for today"
+        );
+        assert_eq!(snap.sessions.len(), 1, "only the live session is listed");
+        assert_eq!(snap.sessions[0].id, "live");
+        assert_eq!(snap.active_session_count, 1);
+        assert_eq!(snap.working_session_count, 1);
+        assert!(hub.session("old-7").is_some());
+    }
+
+    #[test]
+    fn replayed_busy_state_settles_to_idle_at_once() {
+        let hub = hub();
+        let mut u = upsert(SourceKind::LogParser, "s", t0() - Duration::minutes(5));
+        u.state = Some(ActivityState::Thinking);
+        hub.ingest(IngestEvent::SessionUpsert(u));
+        let snap = hub.snapshot();
+        assert_eq!(snap.sessions[0].state, ActivityState::Idle);
+        assert_eq!(snap.working_session_count, 0);
+        assert_eq!(snap.cat_mood, CatMood::Idle);
+    }
+
+    #[test]
+    fn list_keeps_every_busy_session_and_the_newest_others() {
+        let hub = hub();
+        for i in 0..20 {
+            let u = upsert(
+                SourceKind::Otlp,
+                &format!("idle-{i:02}"),
+                t0() - Duration::seconds(i),
+            );
+            hub.ingest(IngestEvent::SessionUpsert(u));
+        }
+        for id in ["busy-a", "busy-b"] {
+            let mut u = upsert(SourceKind::Otlp, id, t0() - Duration::seconds(30));
+            u.state = Some(ActivityState::Working);
+            hub.ingest(IngestEvent::SessionUpsert(u));
+        }
+        let snap = hub.snapshot();
+        assert_eq!(snap.sessions.len(), 2 + MAX_RECENT_SESSIONS);
+        assert!(snap.sessions[..2].iter().all(|s| s.state.is_busy()));
+        assert_eq!(snap.sessions[2].id, "idle-00", "then newest first");
+        assert!(!snap.sessions.iter().any(|s| s.id == "idle-19"));
+        assert_eq!(snap.active_session_count, 2 + MAX_RECENT_SESSIONS);
+    }
+
+    #[test]
+    fn returning_session_resumes_cumulative_usage_after_retirement() {
+        let hub = hub();
+        let mut first = upsert(SourceKind::LogParser, "s", t0() - Duration::hours(1));
+        first.usage = tokens(100);
+        hub.ingest(IngestEvent::SessionUpsert(first));
+        assert!(hub.snapshot().sessions.is_empty(), "retired as stale");
+        let mut again = upsert(SourceKind::LogParser, "s", t0());
+        again.usage = tokens(150);
+        hub.ingest(IngestEvent::SessionUpsert(again));
+        let snap = hub.snapshot();
+        assert_eq!(snap.total_tokens_today, 150, "not 100 + 150");
+        assert_eq!(snap.sessions[0].usage.unwrap().total_tokens(), 150);
+    }
+
+    #[test]
+    fn os_helper_processes_of_one_executable_fold_into_one_row() {
+        let hub = hub();
+        let agy = |pid, at| {
+            IngestEvent::OsLlmActivity(OsLlmActivity {
+                process: ProcessInfo::native(pid, "agy.exe"),
+                remote_endpoint: Some("generativelanguage.googleapis.com".into()),
+                provider_hint: None,
+                active: true,
+                observed_at: at,
+            })
+        };
+        hub.ingest(agy(11, t0() - Duration::seconds(20)));
+        hub.ingest(agy(12, t0() - Duration::seconds(10)));
+        hub.ingest(agy(13, t0()));
+        hub.ingest(os(14, "node", true, t0()));
+
+        let snap = hub.snapshot();
+        let agy_rows: Vec<_> = snap
+            .sessions
+            .iter()
+            .filter(|s| s.label == "agy · AI working")
+            .collect();
+        assert_eq!(agy_rows.len(), 1, "{:?}", snap.sessions);
+        assert_eq!(agy_rows[0].id, "os:native:13", "keeps the latest process");
+        assert_eq!(agy_rows[0].last_activity_at, t0());
+        assert_eq!(
+            snap.sessions.len(),
+            2,
+            "a different executable keeps its own row"
+        );
+        assert_eq!(snap.active_session_count, 2);
+
+        // Absorption still works per pid behind the folded row.
+        let mut u = upsert(SourceKind::LogParser, "agy-session", t0());
+        u.provider = ProviderKind::Antigravity;
+        u.process = Some(ProcessInfo::native(12, "agy.exe"));
+        u.state = Some(ActivityState::Working);
+        hub.ingest(IngestEvent::SessionUpsert(u));
+        let snap = hub.snapshot();
+        assert_eq!(snap.sessions.len(), 3);
+        assert!(snap.sessions.iter().any(|s| s.id == "agy-session"));
     }
 
     #[tokio::test]

@@ -426,7 +426,10 @@ async fn otlp_speed_is_unmeasured_without_duration_or_output() {
 #[tokio::test(flavor = "multi_thread")]
 async fn otlp_traces_genai_span() {
     let rt = start().await;
-    let start_ns: i64 = 1_700_000_000_000_000_000;
+    // A recent span: replayed history would count toward its own day but stay off the live list.
+    let start_ns: i64 = (chrono::Utc::now() - chrono::Duration::seconds(5))
+        .timestamp_nanos_opt()
+        .unwrap();
     let body = json!({"resourceSpans": [{
         "resource": {"attributes": [kv("service.name", json!("opencode"))]},
         "scopeSpans": [{"spans": [

@@ -184,8 +184,11 @@ fn historical_replay_never_credits_todays_usage() {
     {
         hub.ingest(IngestEvent::SessionUpsert(event));
     }
-    assert_eq!(hub.snapshot().sessions.len(), 3);
-    assert_eq!(hub.snapshot().total_tokens_today, 0);
+    let snapshot = hub.snapshot();
+    assert!(snapshot.sessions.is_empty(), "history is not live activity");
+    assert_eq!(snapshot.active_session_count, 0);
+    assert_eq!(snapshot.total_tokens_today, 0);
+    assert!(hub.session("codex-1").is_some(), "but is remembered");
 }
 
 #[test]
@@ -409,6 +412,201 @@ async fn native_notifications_deliver_appends_between_rescans() {
     ));
     append(&path, format!("{}\n", lines.next().unwrap()).as_bytes());
     assert_eq!(next_session(&mut rx).await.observed_at, at(1));
+    shutdown.cancel();
+    worker.await.unwrap().unwrap();
+}
+
+fn claude_line(session: &str, seconds: i64) -> String {
+    let at = at(0) + chrono::Duration::seconds(seconds);
+    format!(
+        r#"{{"type":"user","timestamp":"{}","sessionId":"{session}","uuid":"u{seconds}","message":{{"content":"hi"}}}}"#,
+        at.to_rfc3339()
+    )
+}
+
+fn write_aged(path: &Path, contents: &str, age: Duration) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(std::time::SystemTime::now() - age)
+        .unwrap();
+}
+
+/// Session events up to the heartbeat that ends a full scan.
+async fn sessions_until_heartbeat(rx: &mut mpsc::Receiver<IngestEvent>) -> Vec<SessionUpsert> {
+    let mut sessions = Vec::new();
+    loop {
+        match receive(rx).await {
+            IngestEvent::SessionUpsert(e) => sessions.push(e),
+            IngestEvent::CollectorHeartbeat(_) => return sessions,
+            _ => {}
+        }
+    }
+}
+
+fn claude_watcher(dir: &Path, limits: ScanLimits, rescan: Duration) -> FileWatcherCollector {
+    let env = ParserEnv {
+        home_dir: Some(dir.into()),
+        ..Default::default()
+    };
+    FileWatcherCollector::new(env, vec![Box::new(ClaudeParser::default())])
+        .with_rescan_interval(rescan)
+        .with_limits(limits)
+}
+
+#[tokio::test]
+async fn watcher_reads_only_the_newest_recent_files() {
+    let dir = tempdir().unwrap();
+    let project = dir.path().join(".claude/projects/p");
+    write_aged(
+        &project.join("ancient.jsonl"),
+        &format!("{}\n", claude_line("ancient", 0)),
+        Duration::from_secs(48 * 3600),
+    );
+    for i in 0..5u64 {
+        let id = format!("recent-{i}");
+        write_aged(
+            &project.join(format!("{id}.jsonl")),
+            &format!("{}\n", claude_line(&id, i as i64)),
+            Duration::from_secs(60 * (i + 1)),
+        );
+    }
+    let (ctx, mut rx) = context(HubConfig::default());
+    let shutdown = ctx.shutdown.clone();
+    let _cancel_on_panic = shutdown.clone().drop_guard();
+    let limits = ScanLimits {
+        max_recent_files: 3,
+        ..ScanLimits::default()
+    };
+    let watcher = claude_watcher(dir.path(), limits, Duration::from_secs(3600));
+    let worker = tokio::spawn(async move { watcher.run(ctx).await });
+
+    let ids: Vec<_> = sessions_until_heartbeat(&mut rx)
+        .await
+        .into_iter()
+        .map(|e| e.session_id)
+        .collect();
+    assert_eq!(
+        ids,
+        ["recent-0", "recent-1", "recent-2"],
+        "newest first, capped, no archive"
+    );
+    shutdown.cancel();
+    worker.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn watcher_reads_only_the_tail_of_a_huge_file_and_keeps_following_it() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join(".claude/projects/p/big.jsonl");
+    // ~6 MiB of history: well past the default 4 MiB threshold.
+    let mut contents = String::new();
+    let mut last = 0;
+    while contents.len() < 6 * 1024 * 1024 {
+        contents.push_str(&claude_line("big", last));
+        contents.push('\n');
+        last += 1;
+    }
+    write_aged(&path, &contents, Duration::ZERO);
+    let (ctx, mut rx) = context(HubConfig::default());
+    let shutdown = ctx.shutdown.clone();
+    let _cancel_on_panic = shutdown.clone().drop_guard();
+    let limits = ScanLimits::default();
+    let watcher = claude_watcher(dir.path(), limits, Duration::from_secs(3600));
+    let worker = tokio::spawn(async move { watcher.run(ctx).await });
+
+    let events = sessions_until_heartbeat(&mut rx).await;
+    let line_len = claude_line("big", last - 1).len() as u64 + 1;
+    let tail_lines = (limits.tail_bytes / line_len) as usize;
+    assert!(
+        (tail_lines..=tail_lines + 2).contains(&events.len()),
+        "{} events for a {tail_lines}-line tail",
+        events.len()
+    );
+    assert_eq!(events[0].observed_at, at(0), "header line first");
+    let first_tail = events[1].observed_at - at(0);
+    assert!(first_tail.num_seconds() > last / 2, "older history skipped");
+    assert_eq!(
+        events.last().unwrap().observed_at,
+        at(0) + chrono::Duration::seconds(last - 1)
+    );
+    // Tail lines are complete records, each emitted once and in order.
+    assert!(
+        events[1..]
+            .windows(2)
+            .all(|w| w[1].observed_at - w[0].observed_at == chrono::Duration::seconds(1))
+    );
+
+    append(&path, format!("{}\n", claude_line("big", last)).as_bytes());
+    assert_eq!(
+        next_session(&mut rx).await.observed_at,
+        at(0) + chrono::Duration::seconds(last)
+    );
+    shutdown.cancel();
+    worker.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn file_leaving_the_recent_set_resumes_where_it_stopped() {
+    let dir = tempdir().unwrap();
+    let project = dir.path().join(".claude/projects/p");
+    let a = project.join("a.jsonl");
+    let b = project.join("b.jsonl");
+    write_aged(
+        &a,
+        &format!("{}\n", claude_line("a", 0)),
+        Duration::from_secs(120),
+    );
+    write_aged(
+        &b,
+        &format!("{}\n", claude_line("b", 1)),
+        Duration::from_secs(60),
+    );
+    let (ctx, mut rx) = context(HubConfig::default());
+    let shutdown = ctx.shutdown.clone();
+    let _cancel_on_panic = shutdown.clone().drop_guard();
+    let limits = ScanLimits {
+        max_recent_files: 1,
+        ..ScanLimits::default()
+    };
+    let watcher = claude_watcher(dir.path(), limits, Duration::from_secs(3600));
+    let worker = tokio::spawn(async move { watcher.run(ctx).await });
+
+    let ids: Vec<_> = sessions_until_heartbeat(&mut rx)
+        .await
+        .into_iter()
+        .map(|e| e.session_id)
+        .collect();
+    assert_eq!(ids, ["b"]);
+
+    // `a` becomes the newest: it is read in full and `b` is parked.
+    append(&a, format!("{}\n", claude_line("a", 2)).as_bytes());
+    let first = next_session(&mut rx).await;
+    let second = next_session(&mut rx).await;
+    assert_eq!((first.session_id.as_str(), first.observed_at), ("a", at(0)));
+    assert_eq!(
+        (second.session_id.as_str(), second.observed_at),
+        ("a", at(2))
+    );
+
+    // `b` comes back: its header line (for the session id) is fed again, then only its new line.
+    append(&b, format!("{}\n", claude_line("b", 3)).as_bytes());
+    let header = next_session(&mut rx).await;
+    assert_eq!(
+        (header.session_id.as_str(), header.observed_at),
+        ("b", at(1))
+    );
+    let resumed = next_session(&mut rx).await;
+    assert_eq!(
+        (resumed.session_id.as_str(), resumed.observed_at),
+        ("b", at(3))
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), next_session(&mut rx))
+            .await
+            .is_err(),
+        "no replay"
+    );
     shutdown.cancel();
     worker.await.unwrap().unwrap();
 }
