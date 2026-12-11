@@ -139,7 +139,8 @@ The app is replaced in the same place (`/Applications/TokenCat.app` or `%LOCALAP
 | `crates/tokencat-daemon` | `CentralRuntime` that wires the collectors into one hub, config store, and the headless `tokencatd` binary |
 | `app/` | Tauri v2 + React app: tray icon, flyout and dashboard (`app/src-tauri` is the `tokencat-app` crate, binary `TokenCat`). See [`app/README.md`](app/README.md) (Korean) |
 | `app/previews/` | Screenshots rendered from demo data |
-| `Sources/`, `windows/` | The v0.x apps (Swift for macOS, .NET for Windows), kept for reference; no longer released |
+| `Assets/` | Source pixel art (runner sheets, heads, icons) and its deterministic generator |
+| `v0.26.0` tag | The v0.x apps (Swift for macOS, .NET for Windows), removed from v2 and kept in Git history |
 
 Previews (rendered with `?demo=1`): [flyout, dark](app/previews/flyout-dark.png) · [flyout, light](app/previews/flyout-light.png) · [dashboard, dark](app/previews/dashboard-dark.png) · [dashboard, light (English)](app/previews/dashboard-light-en.png) · [settings, dark](app/previews/settings-dark.png)
 

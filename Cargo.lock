@@ -4105,7 +4105,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokencat-app"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4120,7 +4120,7 @@ dependencies = [
 
 [[package]]
 name = "tokencat-core"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4134,7 +4134,7 @@ dependencies = [
 
 [[package]]
 name = "tokencat-daemon"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4153,7 +4153,7 @@ dependencies = [
 
 [[package]]
 name = "tokencat-detectors"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4166,7 +4166,7 @@ dependencies = [
 
 [[package]]
 name = "tokencat-ingest"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4185,7 +4185,7 @@ dependencies = [
 
 [[package]]
 name = "tokencat-parsers"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4202,7 +4202,7 @@ dependencies = [
 
 [[package]]
 name = "tokencat-updater"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",

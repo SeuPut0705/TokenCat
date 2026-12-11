@@ -3,8 +3,6 @@ work/
 dist/
 .DS_Store
 .claude/worktrees/
-windows/**/bin/
-windows/**/obj/
 
 # Rust v2 workspace
 /target/

@@ -2,6 +2,16 @@
 
 The release workflow puts the `## <version>` entry into that version's release notes. · 릴리스 워크플로가 `## <버전>` 항목을 그 버전의 릴리스 노트에 넣습니다.
 
+## 2.0.0
+
+**TokenCat v2: rewritten in Rust with a native Tauri v2 app · TokenCat v2: Rust로 새로 쓰고 Tauri v2 네이티브 앱으로 바꿈**
+
+- One central hub (`CentralHub`) in Rust now collects every source into a single session list with list-price cost estimates and honest speeds (measured only, never guessed). · Rust로 만든 하나의 중앙 허브(`CentralHub`)가 모든 출처를 하나의 세션 목록으로 모으고, 정가 기준 비용 추정과 실측만 쓰는 정직한 속도를 보여 줍니다.
+- Universal AI detection: OTLP/HTTP GenAI telemetry (`gen_ai.*`) and `POST /v1/events` on the same loopback `127.0.0.1:16493`, an OS-level LLM connection detector for known AI endpoints and local runtimes, and session collectors for Claude Code, Codex, omp, Antigravity and Momo. · 범용 AI 감지: 같은 루프백 `127.0.0.1:16493`에서 OTLP/HTTP GenAI 실측(`gen_ai.*`)과 `POST /v1/events`를 받고, OS 수준 LLM 연결 감지기로 알려진 AI 엔드포인트와 로컬 런타임을 찾으며, Claude Code·Codex·omp·Antigravity·Momo 세션을 수집합니다.
+- Redesigned tray icon, flyout and dashboard on Tauri v2 (macOS menu bar, Windows notification area) with light and dark themes and English and Korean. · Tauri v2로 트레이 아이콘·플라이아웃·대시보드를 새로 디자인했고(macOS 메뉴 막대, Windows 알림 영역), 밝은·어두운 테마와 영어·한국어를 지원합니다.
+- Updating from v0.x is automatic: TokenCat 0.9.0 or later (including 0.26.0) replaces itself in place with v2 from the **Update** button or the automatic check, and the language and automatic-update settings carry over. v2 updates itself with mandatory SHA-256 verification, backup and rollback. · v0.x에서 자동으로 넘어옵니다: TokenCat 0.9.0 이상(0.26.0 포함)은 **업데이트** 버튼이나 자동 확인으로 같은 자리에서 v2로 교체되며 언어와 자동 업데이트 설정이 이어집니다. v2는 SHA-256 검증·백업·롤백을 거쳐 스스로 업데이트합니다.
+- The v0.x Swift and .NET apps are removed from the repository; they remain in Git history at the `v0.26.0` tag. · v0.x Swift·.NET 앱은 저장소에서 제거했으며 `v0.26.0` 태그의 Git 기록에 남아 있습니다.
+
 ## 0.26.0
 
 **macOS and Windows**
