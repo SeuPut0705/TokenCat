@@ -1,6 +1,7 @@
 # Builds and checks the Windows app (windows/, DESIGN.md §10.1) on a Windows runner: everything the Mac cannot run (tray icon
 # handles, the PowerShell/Git Bash statusLine bridge, renaming a running exe, the version resource) is checked here.
-# The release build is the `windows` job in release.yml.
+# This is the legacy v0.x app (.NET); since v2 the release ships the Rust + Tauri app: see rust.yml and the `windows` job
+# in release.yml.
 name: Windows
 
 on:

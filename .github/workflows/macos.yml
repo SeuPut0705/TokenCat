@@ -1,5 +1,5 @@
-# Builds the macOS app and runs its checks on pushes and pull requests that touch the Swift code or its inputs, so a
-# compile error or a failing check shows up before a version bump. The release build is the `release` job in release.yml.
+# Builds the legacy v0.x macOS app (Swift, Sources/) and runs its checks on pushes and pull requests that touch it. Since
+# v2 the release ships the Rust + Tauri app instead: see rust.yml for its checks and the `macos` job in release.yml.
 name: macOS
 
 on:
