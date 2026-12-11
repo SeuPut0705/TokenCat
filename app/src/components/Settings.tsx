@@ -8,7 +8,7 @@ import { useHub, useNow, type ThemePreference } from "../hub";
 import { relativeTime } from "../i18n";
 import { CAT_SKINS } from "../skins";
 import type { Language } from "../types";
-import { CatFigure } from "./Cat";
+import { CatPortrait } from "./Cat";
 import { RefreshIcon } from "./Icons";
 import { Segmented, Toggle, UpdateBanner } from "./Shared";
 
@@ -114,7 +114,7 @@ export function Settings() {
               onClick={() => hub.setSkin(skin)}
             >
               <span className="skin__stage" aria-hidden="true">
-                <CatFigure mood="idle" skin={skin} width={132} />
+                <CatPortrait skin={skin} />
               </span>
               <span className="skin__name">{t(`skin.${skin}`)}</span>
               <span className="skin__hint">{t(`skin.${skin}Hint`)}</span>

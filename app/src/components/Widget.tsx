@@ -92,7 +92,7 @@ export function Widget() {
       >
         <div className="widget__cat" aria-hidden="true">
           {/* Keyed by mood so a new pose starts its animations from the top. */}
-          <CatFigure key={mood} mood={mood} width={69} />
+          <CatFigure key={mood} mood={mood} scale={1} />
         </div>
         <dl className="widget__readings">
           {readings.map((reading) => (

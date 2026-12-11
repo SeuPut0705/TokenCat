@@ -8,6 +8,7 @@ Tauri v2 + React + TypeScript + Vite로 만든 데스크톱 앱입니다. Rust �
 | 경로 | 내용 |
 |---|---|
 | `src/` | React UI. `bridge.ts`가 Tauri IPC와 데모 허브를 같은 인터페이스로 감쌉니다. |
+| `src/assets/sprites/` | 마스코트 픽셀 아트(`pixelbanana` 팩): 스킨 4종 × `base`·`idle`·`walk`·`run` 시트. `components/Cat.tsx`가 정수 배율로 그립니다. |
 | `src/demo.ts` | 브라우저 미리보기용 데모 허브. 실제 허브와 같은 규칙(실측 속도만 표시)을 따릅니다. |
 | `src-tauri/src/app.rs` | 허브 기동, `tokencat://snapshot` · `tokencat://status` 이벤트 브리지 |
 | `src-tauri/src/tray.rs` | 기분별 트레이 아이콘(코드로 그림), 툴팁, 우클릭 메뉴, macOS 상단바 상태 문구 |
@@ -37,7 +38,7 @@ cargo build -p tokencat-app   # dist/를 포함한 단일 실행 파일 (먼저 
 - `?demo=1&theme=dark|light&lang=ko|en`
 - `?demo=1&skin=snow|cheese|tuxedo|calico` (캐릭터 스킨)
 - `?demo=1&view=dashboard` · `?demo=1&view=settings`
-- `?demo=1&view=widget` (미니 위젯) · `?demo=1&mood=sleeping|idle|working|waiting|alert` (기분 고정)
+- `?demo=1&view=widget` (미니 위젯) · `?demo=1&mood=sleeping|idle|working|hyper|waiting|alert` (기분 고정)
 - 데모에서는 고양이를 누르면 기분(작업·대기·오류·유휴·수면)이 순서대로 바뀝니다.
 
 ## 실행 인자
