@@ -1,0 +1,37 @@
+[package]
+name = "tokencat-app"
+description = "TokenCat v2 desktop app: native tray and dashboard over the embedded central hub."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+# The updater only replaces an executable named `TokenCat(.exe)`.
+[[bin]]
+name = "TokenCat"
+path = "src/main.rs"
+
+[features]
+# On by default so a plain `cargo build` embeds the built frontend (`app/dist`) and yields a self-contained
+# executable. `cargo tauri dev` passes `--no-default-features` and loads the Vite dev server instead.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tokencat-daemon = { path = "../../crates/tokencat-daemon" }
+
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "std"] }
+
+[lints]
+workspace = true
