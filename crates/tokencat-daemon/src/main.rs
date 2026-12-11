@@ -123,6 +123,10 @@ fn main() -> ExitCode {
         tracing::Level::WARN
     });
     if let Some(launch) = launch {
+        if let Err(err) = launch.wait_for_previous_process() {
+            eprintln!("tokencatd: update relaunch failed: {err}");
+            return ExitCode::FAILURE;
+        }
         spawn_update_cleanup(launch);
     }
 
@@ -169,8 +173,7 @@ fn init_logging(default: tracing::Level) {
         .try_init();
 }
 
-/// Removes leftovers of the update that started us (`TokenCat.exe.old`, staging folder). Runs on its own
-/// thread: on Windows it waits for the old process to exit, which must not delay startup.
+/// Removes leftovers of the update that started us (`TokenCat.exe.old`, staging folder) in the background.
 fn spawn_update_cleanup(launch: UpdateLaunch) {
     tracing::info!(?launch, "started by an updater");
     let Some(platform) = Platform::current() else {

@@ -2,7 +2,7 @@
 
 use std::convert::Infallible;
 use std::io::Read;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -519,23 +519,41 @@ async fn otlp_traces(State(st): State<AppState>, headers: HeaderMap, body: Bytes
 
 /// True for `localhost`, `*.localhost` and loopback IPs, with or without a port.
 fn is_loopback_host(host: &str) -> bool {
-    let host = host.trim();
-    let name = if let Some(rest) = host.strip_prefix('[') {
-        rest.split_once(']').map_or(rest, |(h, _)| h)
-    } else if host.matches(':').count() == 1 {
-        host.split(':').next().unwrap_or("")
-    } else {
-        host
+    fn valid_port(port: &str) -> bool {
+        port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+    }
+    if let Some(bracketed) = host.strip_prefix('[') {
+        return bracketed.split_once(']').is_some_and(|(ip, suffix)| {
+            ip.parse::<Ipv6Addr>().is_ok_and(|ip| ip.is_loopback())
+                && (suffix.is_empty() || suffix.strip_prefix(':').is_some_and(valid_port))
+        });
+    }
+    let name = match host.split_once(':') {
+        Some((name, port)) if valid_port(port) => name,
+        Some(_) => return false,
+        None => host,
     };
-    let name = name.trim_end_matches('.').to_ascii_lowercase();
-    name == "localhost"
-        || name.ends_with(".localhost")
-        || name.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    let name = name.strip_suffix('.').unwrap_or(name);
+    if let Ok(ip) = name.parse::<Ipv4Addr>() {
+        return ip.is_loopback();
+    }
+    name.len() <= 253
+        && name
+            .rsplit('.')
+            .next()
+            .is_some_and(|last| last.eq_ignore_ascii_case("localhost"))
+        && name.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 /// Browser origins allowed to call the API: loopback pages and the Tauri webview.
 fn is_allowed_origin(origin: &str) -> bool {
-    let origin = origin.trim();
     if origin.eq_ignore_ascii_case("tauri://localhost") {
         return true;
     }
@@ -549,27 +567,30 @@ fn is_allowed_origin(origin: &str) -> bool {
     }
 }
 
-/// Rejects requests whose `Host` is not loopback (DNS rebinding) or that come from a non-local web page
-/// (`Origin`), and answers CORS for allowed local origins.
-async fn local_only(req: Request, next: Next) -> Response {
-    let headers = req.headers();
-    if let Some(host) = headers.get(HOST)
-        && !host.to_str().is_ok_and(is_loopback_host)
+fn local_origin(headers: &HeaderMap) -> Result<Option<HeaderValue>, &'static str> {
+    let mut hosts = headers.get_all(HOST).iter();
+    if !hosts
+        .next()
+        .is_some_and(|host| host.to_str().is_ok_and(is_loopback_host))
+        || hosts.next().is_some()
     {
-        return error(
-            StatusCode::FORBIDDEN,
-            "only loopback Host headers are accepted",
-        );
+        return Err("exactly one loopback Host header is required");
     }
-    let origin = match headers.get(ORIGIN) {
-        None => None,
-        Some(o) if o.to_str().is_ok_and(is_allowed_origin) => Some(o.clone()),
-        Some(_) => {
-            return error(
-                StatusCode::FORBIDDEN,
-                "cross-origin requests are not allowed",
-            );
+    let mut origins = headers.get_all(ORIGIN).iter();
+    match (origins.next(), origins.next()) {
+        (None, _) => Ok(None),
+        (Some(origin), None) if origin.to_str().is_ok_and(is_allowed_origin) => {
+            Ok(Some(origin.clone()))
         }
+        _ => Err("cross-origin requests are not allowed"),
+    }
+}
+
+/// Enforces the local Host and Origin policy and answers CORS for allowed local origins.
+async fn local_only(req: Request, next: Next) -> Response {
+    let origin = match local_origin(req.headers()) {
+        Ok(origin) => origin,
+        Err(reason) => return error(StatusCode::FORBIDDEN, reason),
     };
     let preflight = req.method() == Method::OPTIONS;
     let mut response = if preflight && origin.is_some() {
@@ -607,17 +628,57 @@ mod tests {
             "[::1]:80",
             "tauri.localhost",
             "127.5.0.1",
+            "Web.LocalHost.:65535",
+            "[0:0:0:0:0:0:0:1]",
         ] {
             assert!(is_loopback_host(host), "{host}");
         }
-        for host in ["evil.example:16493", "192.168.0.2", "localhost.evil.com"] {
+        for host in [
+            "evil.example:16493",
+            "192.168.0.2",
+            "localhost.evil.com",
+            "[::1].evil.com",
+            "[::1",
+            "::1",
+            "[::1]:65536",
+            "localhost:pass@evil.com",
+            ".localhost",
+            "a..localhost",
+            "localhost..",
+            "a-.localhost",
+            "localhost:",
+            "localhost:+1",
+            "localhost:65536",
+            "x@y.localhost",
+            "localhost/path",
+            "localhost?x",
+            "localhost#fragment",
+            "localhost:80:80",
+        ] {
             assert!(!is_loopback_host(host), "{host}");
+            assert!(!is_allowed_origin(&format!("https://{host}")), "{host}");
         }
         assert!(is_allowed_origin("http://localhost:1420"));
         assert!(is_allowed_origin("tauri://localhost"));
         assert!(is_allowed_origin("https://tauri.localhost"));
         assert!(!is_allowed_origin("https://evil.example"));
         assert!(!is_allowed_origin("null"));
+    }
+
+    #[test]
+    fn requires_one_host_and_at_most_one_origin() {
+        let mut headers = HeaderMap::new();
+        assert!(local_origin(&headers).is_err());
+        headers.append(HOST, HeaderValue::from_static("localhost:16493"));
+        assert_eq!(local_origin(&headers), Ok(None));
+        let origin = HeaderValue::from_static("tauri://localhost");
+        headers.append(ORIGIN, origin.clone());
+        assert_eq!(local_origin(&headers), Ok(Some(origin.clone())));
+        headers.append(ORIGIN, origin);
+        assert!(local_origin(&headers).is_err());
+        headers.remove(ORIGIN);
+        headers.append(HOST, HeaderValue::from_static("localhost"));
+        assert!(local_origin(&headers).is_err());
     }
 
     #[test]

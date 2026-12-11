@@ -41,8 +41,11 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     init_logging();
-    if let Some(launch) = UpdateLaunch::parse(&args) {
-        update::spawn_cleanup(launch);
+    if let Some(launch) = UpdateLaunch::parse(&args)
+        && let Err(err) = update::prepare_relaunch(launch)
+    {
+        eprintln!("TokenCat: update relaunch failed: {err}");
+        return ExitCode::FAILURE;
     }
     match app::run(context(), has("--hidden")) {
         Ok(()) => ExitCode::SUCCESS,

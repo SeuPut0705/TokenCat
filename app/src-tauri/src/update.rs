@@ -39,19 +39,16 @@ fn install_target(platform: Platform) -> Result<PathBuf, String> {
 }
 
 /// The update the hub last published, or a fresh check when it has none.
-async fn available_update(app: &AppHandle) -> Result<UpdateInfo, String> {
-    let state = app.state::<AppState>();
-    let runtime = state.runtime.lock().await;
-    let handle = runtime.as_ref().ok_or("the TokenCat hub is not running")?;
-    let info = match handle.snapshot().update {
-        Some(info) if info.update_available => info,
-        _ => handle.check_update_now().await.map_err(|e| e.to_string())?,
+pub async fn check_update(state: &AppState, use_cached: bool) -> Result<UpdateInfo, String> {
+    let check = {
+        let runtime = state.runtime.lock().await;
+        let handle = runtime.as_ref().ok_or("the TokenCat hub is not running")?;
+        if use_cached && let Some(info) = handle.snapshot().update.filter(|u| u.update_available) {
+            return Ok(info);
+        }
+        handle.check_update_now()
     };
-    if info.update_available {
-        Ok(info)
-    } else {
-        Err("TokenCat is already up to date".to_owned())
-    }
+    check.await.map_err(|e| e.to_string())
 }
 
 /// Downloads (SHA-256 verified) and applies the available update with [`ApplyMode::Execute`]. On success the
@@ -61,7 +58,10 @@ pub async fn download_and_apply(app: &AppHandle) -> Result<(), String> {
     let target = install_target(platform)?;
     // Refuse before downloading anything when this copy cannot replace itself.
     check_installable(&target, platform).map_err(|e| e.to_string())?;
-    let info = available_update(app).await?;
+    let info = check_update(&app.state::<AppState>(), true).await?;
+    if !info.update_available {
+        return Err("TokenCat is already up to date".to_owned());
+    }
     let new_version = info
         .latest_version
         .clone()
@@ -94,15 +94,15 @@ pub async fn download_and_apply(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes the leftovers of the update that started this process (`TokenCat.exe.old`, the staging folder). Runs
-/// on its own thread: on Windows it waits for the old process to exit, which must not delay startup.
-pub fn spawn_cleanup(launch: UpdateLaunch) {
+/// Waits for a legacy updater to release the hub port, then starts removing its leftovers.
+pub fn prepare_relaunch(launch: UpdateLaunch) -> std::io::Result<()> {
     tracing::info!(?launch, "started by an updater");
+    launch.wait_for_previous_process()?;
     let Some(platform) = Platform::current() else {
-        return;
+        return Ok(());
     };
     let Ok(target) = install_target(platform) else {
-        return;
+        return Ok(());
     };
     let _ = std::thread::Builder::new()
         .name("update-cleanup".into())
@@ -110,4 +110,5 @@ pub fn spawn_cleanup(launch: UpdateLaunch) {
             let report = cleanup_after_update(&target, platform, WAIT_FOR_EXIT);
             tracing::info!(removed = ?report.removed, remaining = ?report.remaining, "update cleanup");
         });
+    Ok(())
 }

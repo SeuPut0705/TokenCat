@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use tokencat_core::{
     ActivityState, Collector, CollectorContext, CollectorError, HubConfig, IngestEvent,
-    ProviderKind, SessionUpsert, SourceKind, SpeedMeasurement,
+    ProviderKind, SessionUpsert, SourceKind,
 };
 
 use crate::common::{heartbeat, identifier};
@@ -165,7 +165,6 @@ impl Collector for MomoCollector {
                                 at,
                             );
                             event.state = Some(state);
-                            event.speed = Some(SpeedMeasurement::unmeasured());
                             ctx.emit(IngestEvent::SessionUpsert(event)).await?;
                             count += 1;
                         }
