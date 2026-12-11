@@ -139,7 +139,8 @@ Windows 10과 11(x64). 설치 프로그램은 없습니다. Microsoft Edge WebVi
 | `crates/tokencat-daemon` | 수집기를 하나의 허브로 묶는 `CentralRuntime`, 설정 저장소, 헤드리스 `tokencatd` 실행 파일 |
 | `app/` | Tauri v2 + React 앱: 트레이 아이콘, 플라이아웃, 대시보드(`app/src-tauri`가 `tokencat-app` 크레이트, 실행 파일 `TokenCat`). [`app/README.md`](app/README.md) 참고 |
 | `app/previews/` | 데모 데이터로 렌더링한 스크린샷 |
-| `Sources/`, `windows/` | v0.x 앱(macOS용 Swift, Windows용 .NET). 참고용으로 남겨 두며 더는 릴리스하지 않습니다 |
+| `Assets/` | 원본 픽셀 아트(러너 시트·머리·아이콘)와 결정적 생성기 |
+| `v0.26.0` 태그 | v0.x 앱(macOS용 Swift, Windows용 .NET). v2에서 제거했고 Git 기록에 남아 있습니다 |
 
 미리보기(`?demo=1`로 렌더링): [플라이아웃, 어두운 테마](app/previews/flyout-dark.png) · [플라이아웃, 밝은 테마](app/previews/flyout-light.png) · [대시보드, 어두운 테마](app/previews/dashboard-dark.png) · [대시보드, 밝은 테마(영어)](app/previews/dashboard-light-en.png) · [설정, 어두운 테마](app/previews/settings-dark.png)
 
