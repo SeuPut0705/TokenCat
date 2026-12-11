@@ -1,0 +1,22 @@
+[package]
+name = "tokencat-daemon"
+description = "TokenCat v2 background daemon wiring collectors into the central hub."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "tokencat-daemon"
+path = "src/main.rs"
+
+[dependencies]
+tokencat-core.workspace = true
+tokencat-ingest.workspace = true
+tokencat-detectors.workspace = true
+tokencat-parsers.workspace = true
+tokencat-updater.workspace = true
+
+[lints]
+workspace = true

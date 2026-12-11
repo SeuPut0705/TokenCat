@@ -1,0 +1,14 @@
+[package]
+name = "tokencat-updater"
+description = "Release checks and verified downloads for TokenCat self-update."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tokencat-core.workspace = true
+
+[lints]
+workspace = true

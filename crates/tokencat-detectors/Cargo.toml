@@ -1,0 +1,14 @@
+[package]
+name = "tokencat-detectors"
+description = "OS-level detectors (network connections to LLM APIs, process discovery) for TokenCat."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tokencat-core.workspace = true
+
+[lints]
+workspace = true
