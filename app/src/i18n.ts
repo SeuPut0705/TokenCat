@@ -11,6 +11,7 @@ const ko = {
   "app.theme.toLight": "라이트 테마로 전환",
   "app.language": "언어",
   "app.demo": "데모",
+  "widget.open": "TokenCat 열기 · 끌어서 옮기기",
   "app.demoHint": "데모 데이터 · 고양이를 누르면 기분이 바뀌어요",
 
   "mood.sleeping": "자는 중",
@@ -159,6 +160,7 @@ const en: Record<MessageKey, string> = {
   "app.language": "Language",
   "app.demo": "Demo",
   "app.demoHint": "Demo data · click the cat to change its mood",
+  "widget.open": "Open TokenCat · drag to move",
 
   "mood.sleeping": "Sleeping",
   "mood.idle": "Idle",

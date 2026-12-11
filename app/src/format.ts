@@ -27,6 +27,13 @@ export function formatTps(value: number | null | undefined): string {
   return value >= 100 ? value.toFixed(0) : value.toFixed(1);
 }
 
+/** A measured speed for the mini widget (`128/s`, `4.3/s`, `12k/s`), or the dash. */
+export function formatRate(value: number | null | undefined): string {
+  if (value == null) return DASH;
+  if (value >= 10_000) return `${trim(value / 1_000, 1)}k/s`;
+  return `${value >= 10 ? value.toFixed(0) : value.toFixed(1)}/s`;
+}
+
 export function formatCost(value: number | null | undefined): string {
   if (value == null) return DASH;
   if (value > 0 && value < 0.01) return "<$0.01";

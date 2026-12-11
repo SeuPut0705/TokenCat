@@ -1,14 +1,18 @@
 // The one seam between the UI and its host: the Tauri shell (IPC commands + events) or the in-browser demo hub.
 
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { DEMO_VERSION, DemoHub } from "./demo";
+import { SKIN_KEY, THEME_KEY } from "./skins";
 import type {
+  CatMood,
   HubConfig,
   HubSnapshot,
   HubStatus,
+  SystemMetrics,
+  UiPrefs,
   UpdateCheckResult,
   UpdateInfo,
   UpdateStage,
@@ -31,9 +35,21 @@ export interface Bridge {
   onStatus(handler: (status: HubStatus) => void): Unsubscribe;
   onUpdateProgress(handler: (stage: UpdateStage) => void): Unsubscribe;
   onUpdateCheck(handler: (result: UpdateCheckResult) => void): Unsubscribe;
+  getMetrics(): Promise<SystemMetrics>;
+  onMetrics(handler: (metrics: SystemMetrics) => void): Unsubscribe;
+  /** Tells the app's other windows that a look kept in this browser's storage changed. */
+  publishUiPrefs(prefs: Partial<UiPrefs>): void;
+  /** A look changed in another window. Values are unchecked: they come from outside this window. */
+  onUiPrefs(handler: (prefs: Partial<Record<keyof UiPrefs, unknown>>) => void): Unsubscribe;
+  /** The mini widget was clicked: open the flyout, or hide it when it is open. */
+  toggleMain(): Promise<void>;
+  /** Hands the window to the OS to be dragged by the pointer that is down. */
+  startDrag(): Promise<void>;
   /** Demo only: cycle the cat through its moods. */
   cycleMood?(): void;
 }
+
+const UI_PREFS_EVENT = "tokencat://ui-prefs";
 
 const hasTauri = () => "__TAURI_INTERNALS__" in window;
 
@@ -67,13 +83,29 @@ function tauriBridge(): Bridge {
     onStatus: (handler) => subscribe<HubStatus>("tokencat://status", handler),
     onUpdateProgress: (handler) => subscribe<UpdateStage>("tokencat://update-progress", handler),
     onUpdateCheck: (handler) => subscribe<UpdateCheckResult>("tokencat://update-check", handler),
+    getMetrics: () => invoke<SystemMetrics>("get_system_metrics"),
+    onMetrics: (handler) => subscribe<SystemMetrics>("tokencat://metrics", handler),
+    publishUiPrefs: (prefs) => void emit(UI_PREFS_EVENT, prefs),
+    onUiPrefs: (handler) => subscribe(UI_PREFS_EVENT, handler),
+    toggleMain: () => invoke<void>("toggle_main_window"),
+    startDrag: () => getCurrentWindow().startDragging(),
   };
 }
 
 const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
+const MOODS: readonly CatMood[] = ["sleeping", "idle", "working", "hyper", "waiting", "alert"];
+
 function demoBridge(): Bridge {
   const hub = new DemoHub();
+  // `?mood=sleeping` holds the demo in one mood, for previews of a single state.
+  const mood = MOODS.find((m) => m === new URLSearchParams(window.location.search).get("mood"));
+  if (mood) hub.forceMood(mood);
+  const metricsHandlers = new Set<(metrics: SystemMetrics) => void>();
+  window.setInterval(() => {
+    const metrics = hub.metrics();
+    metricsHandlers.forEach((handler) => handler(metrics));
+  }, 2000);
   const snapshotHandlers = new Set<(snapshot: HubSnapshot) => void>();
   const statusHandlers = new Set<(status: HubStatus) => void>();
   let expanded = false;
@@ -129,6 +161,23 @@ function demoBridge(): Bridge {
     },
     onUpdateProgress: () => () => {},
     onUpdateCheck: () => () => {},
+    getMetrics: async () => hub.metrics(),
+    onMetrics: (handler) => {
+      metricsHandlers.add(handler);
+      return () => metricsHandlers.delete(handler);
+    },
+    // Browser tabs of one origin already tell each other through the `storage` event.
+    publishUiPrefs: () => {},
+    onUiPrefs: (handler) => {
+      const onStorage = (event: StorageEvent) => {
+        if (event.key === THEME_KEY) handler({ theme: event.newValue ?? "system" });
+        else if (event.key === SKIN_KEY) handler({ skin: event.newValue });
+      };
+      window.addEventListener("storage", onStorage);
+      return () => window.removeEventListener("storage", onStorage);
+    },
+    toggleMain: async () => {},
+    startDrag: async () => {},
     cycleMood: () => {
       hub.cycleMood();
       broadcast();

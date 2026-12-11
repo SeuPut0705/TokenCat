@@ -1,4 +1,4 @@
-//! The single app window in its two modes: a compact flyout anchored to the tray icon, and the dashboard.
+//! The main window in its two modes: a compact flyout anchored to the tray icon, and the dashboard.
 
 use std::time::{Duration, Instant};
 

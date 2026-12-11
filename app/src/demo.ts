@@ -10,6 +10,7 @@ import type {
   HubSnapshot,
   Language,
   SessionRecord,
+  SystemMetrics,
   TokenUsage,
   UpdateInfo,
 } from "./types";
@@ -282,6 +283,7 @@ export class DemoHub {
   private forcedMood: CatMood | null = null;
   private lastCheck = this.startedAt - 140_000;
   private eventsIngested = 1284;
+  private cpu = 8;
   config: HubConfig = {
     bind_addr: "127.0.0.1:16493",
     enable_os_detector: true,
@@ -302,9 +304,23 @@ export class DemoHub {
   /** Cycles the forced mood so every cat animation can be previewed. */
   cycleMood(): void {
     const order: (CatMood | null)[] = [null, "working", "waiting", "alert", "idle", "sleeping"];
-    const next = order[(order.indexOf(this.forcedMood) + 1) % order.length] ?? null;
-    this.forcedMood = next;
-    applyMoodScenario(this.sessions, next, this.baseline);
+    this.forceMood(order[(order.indexOf(this.forcedMood) + 1) % order.length] ?? null);
+  }
+
+  /** Puts the sessions into the scenario behind `mood` (`?mood=sleeping`); `null` returns to the live mix. */
+  forceMood(mood: CatMood | null): void {
+    this.forcedMood = mood;
+    applyMoodScenario(this.sessions, mood, this.baseline);
+  }
+
+  /** A plausible desktop: a lightly loaded CPU that wanders, steady memory, a nearly full system drive. */
+  metrics(): SystemMetrics {
+    this.cpu = Math.min(24, Math.max(3, this.cpu + (this.random() - 0.5) * 6));
+    return {
+      cpu_percent: Math.round(this.cpu),
+      ram_percent: 43 + Math.round(this.random()),
+      disk_percent: 91,
+    };
   }
 
   markChecked(): void {

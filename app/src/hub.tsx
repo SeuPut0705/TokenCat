@@ -15,12 +15,13 @@ import {
 import { createBridge, type Bridge } from "./bridge";
 import { versionLabel } from "./format";
 import { translator, type Translate } from "./i18n";
-import { isCatSkin, storeSkin, storedSkin, type CatSkin } from "./skins";
+import { THEME_KEY, isCatSkin, storeSkin, storedSkin, type CatSkin } from "./skins";
 import type {
   HubConfig,
   HubSnapshot,
   HubStatus,
   Language,
+  SystemMetrics,
   UpdateInfo,
   UpdateStage,
 } from "./types";
@@ -63,12 +64,18 @@ interface HubContextValue {
   checkUpdate(): void;
   toast: Toast | null;
   notify(text: string, tone?: Toast["tone"]): void;
+  /** Mini widget: open the flyout, or hide it when it is open. */
+  toggleMain(): void;
+  /** Mini widget: let the OS drag the window by the pointer that is down. */
+  startDrag(): void;
   minimize(): void;
   hide(): void;
   cycleMood?: () => void;
 }
 
 const HubContext = createContext<HubContextValue | null>(null);
+/** The host itself, for the few hooks that subscribe to it directly. */
+const BridgeContext = createContext<Bridge | null>(null);
 
 export function useHub(): HubContextValue {
   const value = useContext(HubContext);
@@ -76,12 +83,13 @@ export function useHub(): HubContextValue {
   return value;
 }
 
-const THEME_KEY = "tokencat.theme";
+const isThemePreference = (value: unknown): value is ThemePreference =>
+  value === "system" || value === "light" || value === "dark";
 
 function storedTheme(): ThemePreference {
   try {
     const value = window.localStorage.getItem(THEME_KEY);
-    return value === "light" || value === "dark" ? value : "system";
+    return isThemePreference(value) ? value : "system";
   } catch {
     return "system";
   }
@@ -212,19 +220,37 @@ export function HubProvider({ children }: { children: ReactNode }) {
     };
   }, [bridge, preview, notify, reportCheck]);
 
-  const setTheme = useCallback((preference: ThemePreference) => {
-    setThemePreference(preference);
-    try {
-      window.localStorage.setItem(THEME_KEY, preference);
-    } catch {
-      // Private mode: the preference just lasts for this session.
-    }
-  }, []);
+  const setTheme = useCallback(
+    (preference: ThemePreference) => {
+      setThemePreference(preference);
+      try {
+        window.localStorage.setItem(THEME_KEY, preference);
+      } catch {
+        // Private mode: the preference just lasts for this session.
+      }
+      bridge.publishUiPrefs({ theme: preference });
+    },
+    [bridge],
+  );
 
-  const setSkin = useCallback((next: CatSkin) => {
-    setSkinState(next);
-    storeSkin(next);
-  }, []);
+  const setSkin = useCallback(
+    (next: CatSkin) => {
+      setSkinState(next);
+      storeSkin(next);
+      bridge.publishUiPrefs({ skin: next });
+    },
+    [bridge],
+  );
+
+  // The theme and coat follow changes made in the app's other window (flyout / dashboard ↔ mini widget).
+  useEffect(
+    () =>
+      bridge.onUiPrefs((prefs) => {
+        if (isThemePreference(prefs.theme)) setThemePreference(prefs.theme);
+        if (isCatSkin(prefs.skin)) setSkinState(prefs.skin);
+      }),
+    [bridge],
+  );
 
   const openMode = useCallback(
     (next: WindowMode, nextTab?: DashboardTab) => {
@@ -313,11 +339,37 @@ export function HubProvider({ children }: { children: ReactNode }) {
     checkUpdate,
     toast,
     notify,
+    toggleMain: () => void bridge.toggleMain(),
+    startDrag: () => void bridge.startDrag(),
     minimize: () => void bridge.minimize(),
     hide: () => void bridge.hide(),
     cycleMood: bridge.cycleMood,
   };
-  return <HubContext.Provider value={value}>{children}</HubContext.Provider>;
+  return (
+    <BridgeContext.Provider value={bridge}>
+      <HubContext.Provider value={value}>{children}</HubContext.Provider>
+    </BridgeContext.Provider>
+  );
+}
+
+/** The system's load, refreshed as the host samples it; `null` until the first sample arrives. */
+export function useMetrics(): SystemMetrics | null {
+  const bridge = useContext(BridgeContext);
+  const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
+  useEffect(() => {
+    if (!bridge) return;
+    let alive = true;
+    bridge.getMetrics().then(
+      (next) => alive && setMetrics((current) => current ?? next),
+      () => {},
+    );
+    const stop = bridge.onMetrics(setMetrics);
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, [bridge]);
+  return metrics;
 }
 
 /** A clock that re-renders its caller every `intervalMs`, for relative times. */

@@ -13,7 +13,7 @@ use tokencat_daemon::{
 };
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
-use crate::{commands, tray, window};
+use crate::{commands, metrics, tray, widget, window};
 
 /// Frontend event carrying every new [`HubSnapshot`].
 pub const EVENT_SNAPSHOT: &str = "tokencat://snapshot";
@@ -41,12 +41,16 @@ pub struct Shared {
     pub hidden_on_blur: Option<Instant>,
     /// When the window last switched mode; restyling it can blur it for a moment, which must not dismiss it.
     pub mode_changed: Option<Instant>,
-    /// Where the tray icon was last clicked, in physical screen pixels.
+    /// Where the flyout hangs from: the tray icon as last clicked, in physical screen pixels.
     pub tray_anchor: Option<(f64, f64)>,
     /// Mood, active sessions and rounded speed the tray currently shows.
     pub last_tray: Option<(CatMood, usize, Option<f64>)>,
     /// An update is being downloaded or installed.
     pub updating: bool,
+    /// Whether the mini widget is shown, and where.
+    pub widget: widget::Prefs,
+    /// Counts the widget's moves, so only the last one of a drag is saved.
+    pub widget_moves: u64,
 }
 
 impl AppState {
@@ -64,6 +68,8 @@ impl AppState {
                 tray_anchor: None,
                 last_tray: None,
                 updating: false,
+                widget: widget::Prefs::default(),
+                widget_moves: 0,
             }),
         }
     }
@@ -86,6 +92,7 @@ pub fn run(context: tauri::Context, start_hidden: bool) -> tauri::Result<()> {
             window::show(app);
         }))
         .manage(AppState::new())
+        .manage(metrics::Latest::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
             commands::get_config,
@@ -94,24 +101,43 @@ pub fn run(context: tauri::Context, start_hidden: bool) -> tauri::Result<()> {
             commands::check_update_now,
             commands::apply_update_now,
             commands::set_window_mode,
+            commands::toggle_main_window,
+            commands::get_system_metrics,
         ])
-        .on_window_event(|window, event| match event {
-            // Closing keeps the cat in the tray.
-            WindowEvent::CloseRequested { api, .. } => {
-                api.prevent_close();
-                let _ = window.hide();
+        .on_window_event(|window, event| {
+            let widget = window.label() == widget::WIDGET_WINDOW;
+            match event {
+                // Closing keeps the cat in the tray; closing the widget is the same as switching it off.
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    if widget {
+                        widget::set_visible(window.app_handle(), false);
+                    } else {
+                        let _ = window.hide();
+                    }
+                }
+                WindowEvent::Focused(false) if !widget => window::on_blur(window),
+                WindowEvent::Moved(position) if widget => {
+                    widget::on_moved(window.app_handle(), *position);
+                }
+                _ => {}
             }
-            WindowEvent::Focused(false) => window::on_blur(window),
-            _ => {}
         })
         .setup(move |app| {
+            // A menu bar app: no Dock icon (`Info.plist` sets `LSUIElement` for the bundle as well).
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let handle = app.handle().clone();
             // The saved language labels the tray before the hub is up.
             let language = saved_config().map(|c| c.language).unwrap_or_default();
-            handle
-                .state::<AppState>()
-                .with(|shared| shared.config.language = language);
-            tray::create(&handle, language)?;
+            let widget = widget::load_prefs();
+            handle.state::<AppState>().with(|shared| {
+                shared.config.language = language;
+                shared.widget = widget;
+            });
+            tray::create(&handle)?;
+            widget::restore(&handle);
+            metrics::spawn(handle.clone());
             if !start_hidden {
                 window::show(&handle);
             }

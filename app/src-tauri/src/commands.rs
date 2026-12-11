@@ -6,6 +6,7 @@ use tokencat_daemon::core::{APP_VERSION, HubConfig, HubSnapshot, UpdateInfo};
 use tokencat_daemon::{ConfigSource, default_config_path};
 
 use crate::app::{self, AppState};
+use crate::metrics::{Latest, SystemMetrics};
 use crate::{tray, update, window};
 
 /// Frontend event with the result of an update check started from the tray menu.
@@ -146,6 +147,18 @@ pub fn set_window_mode(app: AppHandle, expanded: bool) -> Result<(), String> {
     window::set_mode(&app, expanded).map_err(|e| e.to_string())?;
     app::emit_status(&app);
     Ok(())
+}
+
+/// The mini widget was clicked: open the flyout, or hide it when it is open.
+#[tauri::command]
+pub fn toggle_main_window(app: AppHandle) {
+    window::toggle(&app);
+}
+
+/// The latest system load sample (all zero until the first one, a moment after startup).
+#[tauri::command]
+pub fn get_system_metrics(metrics: State<'_, Latest>) -> SystemMetrics {
+    metrics.get()
 }
 
 #[derive(Debug, Clone, Serialize)]
