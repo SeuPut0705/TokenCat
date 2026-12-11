@@ -137,10 +137,12 @@ struct TokenProvider {
 
     /// Visible subfolders of `directory`, by name; empty when it is missing.
     static func subfolders(_ directory: URL) -> [URL] {
-        ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey],
-                                                       options: [.skipsHiddenFiles])) ?? [])
-            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.filter { !$0.hasPrefix(".") }.sorted().compactMap { name -> URL? in
+            let url = directory.appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue ? url : nil
+        }
     }
 
     /// `$XDG_DATA_HOME`, else ~/.local/share (OpenCode and Amp use it on macOS too).

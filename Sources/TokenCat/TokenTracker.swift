@@ -132,14 +132,19 @@ final class TokenTracker {
     }
 
     private func logRoot(of path: String, in snap: RootSnapshot) -> (prefixes: [String], source: TokenSource, format: TokenLogFormat)? {
-        snap.logRoots.first { root in
-            guard root.prefixes.contains(where: path.hasPrefix) else { return false }
-            switch root.source {
-            case .hermes: return HermesLog.isDatabase(path, inRootPrefixes: root.prefixes)
-            case .opencode: return OpenCodeLog.isDatabase(path, overrides: snap.openCodeOverrides)
-            default: return root.format.isLog(path)
+        func match(_ candidate: String) -> (prefixes: [String], source: TokenSource, format: TokenLogFormat)? {
+            snap.logRoots.first { root in
+                guard root.prefixes.contains(where: candidate.hasPrefix) else { return false }
+                switch root.source {
+                case .hermes: return HermesLog.isDatabase(candidate, inRootPrefixes: root.prefixes)
+                case .opencode: return OpenCodeLog.isDatabase(candidate, overrides: snap.openCodeOverrides)
+                default: return root.format.isLog(candidate)
+                }
             }
         }
+        if let direct = match(path) { return direct }
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        return resolved == path ? nil : match(resolved)
     }
 
     /// File-system events name changed paths. A log discovery has not seen triggers discovery on the next sample; one it
