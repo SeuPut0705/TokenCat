@@ -14,7 +14,7 @@ import type {
   UpdateInfo,
 } from "./types";
 
-export const DEMO_VERSION = "2.0.0-alpha.1";
+export const DEMO_VERSION = "2.0.0";
 const HYPER_TPS = 120;
 const HYPER_SESSION_COUNT = 3;
 
