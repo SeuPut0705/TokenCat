@@ -2,6 +2,15 @@
 
 The release workflow puts the `## <version>` entry into that version's release notes. · 릴리스 워크플로가 `## <버전>` 항목을 그 버전의 릴리스 노트에 넣습니다.
 
+## 2.0.1
+
+**Hotfix: stop the macOS crash and the session flood on large histories · 긴급 수정: 기록이 많을 때 macOS 크래시와 세션 폭주 해결**
+
+- The log watcher now reads only logs changed in the last 24 hours, newest 32 files at most, and only the header line plus the last 2 MiB of files larger than 4 MiB; a file that drops out of the recent set resumes where it left off. · 로그 감시기가 최근 24시간 안에 바뀐 로그만, 최신순 최대 32개 파일만 읽고, 4 MiB를 넘는 파일은 헤더 줄과 마지막 2 MiB만 읽습니다. 최근 목록에서 빠진 파일은 돌아오면 읽던 위치부터 이어 읽습니다.
+- Only active and recent sessions are listed: sessions idle for 10 minutes leave the live list and pick up their totals again if they come back (no double-counted tokens); old history no longer shows as Working, and the list keeps busy/waiting sessions plus the latest 15 (fixes the 248-session flood). · 활성·최근 세션만 보여 줍니다. 10분 동안 활동이 없으면 라이브 목록에서 내리고, 다시 나타나면 누적 사용량을 이어 받아 토큰을 중복 집계하지 않습니다. 과거 기록이 작업 중으로 보이지 않으며, 목록은 바쁜·대기 세션과 최신 15개로 제한합니다(세션 248개가 쏟아지던 문제 해결).
+- OS-detected helper processes of the same executable and endpoint are merged into one row. · 같은 실행 파일·엔드포인트의 OS 감지 helper 프로세스를 한 줄로 합칩니다.
+- Snapshots to the app window, tray and `/v1/stream` SSE are sent at most once every 200 ms, always with the latest state (fixes the macOS crash). · 앱 창·트레이·`/v1/stream` SSE로 가는 스냅샷을 200ms마다 최대 1회, 항상 최신 상태로 보냅니다(macOS 크래시 해결).
+
 ## 2.0.0
 
 **TokenCat v2: rewritten in Rust with a native Tauri v2 app · TokenCat v2: Rust로 새로 쓰고 Tauri v2 네이티브 앱으로 바꿈**
