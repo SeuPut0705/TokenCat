@@ -2,6 +2,13 @@
 
 The release workflow puts the `## <version>` entry into that version's release notes. · 릴리스 워크플로가 `## <버전>` 항목을 그 버전의 릴리스 노트에 넣습니다.
 
+## 2.0.2
+
+**New pixel-art cat mascot · 새 픽셀 아트 고양이 마스코트**
+
+- The mascot is now drawn from pixel-perfect `pixelbanana` sprite sheets for all four skins (Snow, Cheese, Tuxedo, Calico) with run, walk, idle and base animations. · 마스코트를 네 가지 스킨(Snow·Cheese·Tuxedo·Calico) 모두 달리기·걷기·대기·기본 애니메이션을 담은 픽셀 단위로 정확한 `pixelbanana` 스프라이트 시트로 그립니다.
+- Sprites scale by whole device pixels so they stay crisp in the tray flyout, dashboard, settings and the floating mini-widget. · 스프라이트를 정수 배율의 기기 픽셀로 키워 트레이 플라이아웃·대시보드·설정·떠 있는 미니 위젯에서 흐려지지 않습니다.
+
 ## 2.0.1
 
 **Hotfix: stop the macOS crash and the session flood on large histories · 긴급 수정: 기록이 많을 때 macOS 크래시와 세션 폭주 해결**
