@@ -1,14 +1,18 @@
 [package]
 name = "tokencat-daemon"
-description = "TokenCat v2 background daemon wiring collectors into the central hub."
+description = "TokenCat v2 central hub runtime: wires every collector into the hub, embeddable or as `tokencatd`."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[lib]
+name = "tokencat_daemon"
+path = "src/lib.rs"
+
 [[bin]]
-name = "tokencat-daemon"
+name = "tokencatd"
 path = "src/main.rs"
 
 [dependencies]
@@ -17,6 +21,18 @@ tokencat-ingest.workspace = true
 tokencat-detectors.workspace = true
 tokencat-parsers.workspace = true
 tokencat-updater.workspace = true
+
+async-trait.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "signal"] }
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "std"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
