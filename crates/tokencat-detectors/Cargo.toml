@@ -9,6 +9,26 @@ rust-version.workspace = true
 
 [dependencies]
 tokencat-core.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
 
-[lints]
-workspace = true
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }
+
+# Same as the workspace lints, except `unsafe_code` is `deny` instead of `forbid`: the Win32 FFI module
+# (`src/sys/windows.rs`, TCP table + process image name + NTFS file id) needs a scoped `#[allow(unsafe_code)]`,
+# which `forbid` would reject. Everything else in this crate stays unsafe-free.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
