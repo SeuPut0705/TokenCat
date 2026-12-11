@@ -2,16 +2,15 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::Mutex;
 use std::time::Instant;
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
-use tokencat_daemon::core::{CatMood, HubConfig, HubSnapshot};
+use tokencat_daemon::core::{CatMood, HubConfig, HubSnapshot, SNAPSHOT_MIN_INTERVAL, SnapshotFeed};
 use tokencat_daemon::{
-    CentralHub, CentralRuntime, ConfigSource, DaemonError, RuntimeHandle, RuntimeOptions,
-    default_config_path, load_or_init_config,
+    CentralRuntime, ConfigSource, DaemonError, RuntimeHandle, RuntimeOptions, default_config_path,
+    load_or_init_config,
 };
-use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 use crate::{commands, metrics, tray, widget, window};
 
@@ -182,8 +181,9 @@ pub async fn start_hub(
     .await;
     let outcome = match result {
         Ok(handle) => {
-            let mut snapshots = handle.subscribe();
-            let hub = Arc::downgrade(&handle.hub());
+            // At most ~5 snapshots a second reach the WebView and tray, always ending on the newest: a
+            // startup scan or OTLP burst must not flood IPC (WebKit on macOS crashes under that load).
+            let mut snapshots = SnapshotFeed::new(&handle.hub(), SNAPSHOT_MIN_INTERVAL);
             let first = handle.snapshot();
             state.with(|shared| {
                 shared.config = handle.config();
@@ -193,10 +193,11 @@ pub async fn start_hub(
             });
             *slot = Some(handle);
             publish(app, &first);
+            snapshots.mark_delivered();
             let app = app.clone();
             // Ends when the hub (and with it the sender) is dropped.
             tauri::async_runtime::spawn(async move {
-                while let Some(snapshot) = next_snapshot(&mut snapshots, &hub).await {
+                while let Some(snapshot) = snapshots.next().await {
                     publish(&app, &snapshot);
                 }
             });
@@ -223,21 +224,6 @@ pub async fn start_hub(
     };
     emit_status(app);
     outcome
-}
-
-async fn next_snapshot(
-    snapshots: &mut Receiver<HubSnapshot>,
-    hub: &Weak<CentralHub>,
-) -> Option<HubSnapshot> {
-    match snapshots.recv().await {
-        Ok(snapshot) => Some(snapshot),
-        Err(RecvError::Lagged(_)) => {
-            // Subscribe before reading current state, dropping stale queued snapshots without missing new ones.
-            *snapshots = snapshots.resubscribe();
-            Some(hub.upgrade()?.snapshot())
-        }
-        Err(RecvError::Closed) => None,
-    }
 }
 
 fn publish(app: &AppHandle, snapshot: &HubSnapshot) {
@@ -273,6 +259,8 @@ pub async fn shutdown_hub(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use tokencat_daemon::CentralHub;
     use tokencat_daemon::core::{IngestEvent, ProviderKind, SessionUpsert, SourceKind};
     use tokio::sync::broadcast;
 
@@ -319,10 +307,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lagged_snapshot_receiver_recovers_current_hub_state_and_skips_backlog() {
+    async fn lagged_snapshot_feed_recovers_current_hub_state_and_skips_backlog() {
         let hub = Arc::new(CentralHub::new(HubConfig::default()));
         let weak = Arc::downgrade(&hub);
-        let (tx, mut rx) = broadcast::channel(1);
+        let (tx, rx) = broadcast::channel(1);
+        let mut feed = SnapshotFeed::from_receiver(rx, weak, SNAPSHOT_MIN_INTERVAL);
         let old = hub.snapshot();
         tx.send(old.clone()).unwrap();
         tx.send(old.clone()).unwrap();
@@ -333,13 +322,10 @@ mod tests {
             old.generated_at,
         );
         hub.ingest(IngestEvent::SessionUpsert(session));
-        let recovered = next_snapshot(&mut rx, &weak).await.unwrap();
+        let recovered = feed.next().await.unwrap();
         assert_eq!(recovered.sessions[0].id, "current");
-        assert!(matches!(
-            rx.try_recv(),
-            Err(broadcast::error::TryRecvError::Empty)
-        ));
         drop(tx);
-        assert!(next_snapshot(&mut rx, &weak).await.is_none());
+        drop(hub);
+        assert!(feed.next().await.is_none());
     }
 }
