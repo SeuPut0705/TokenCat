@@ -612,9 +612,10 @@ mod tests {
         let homes = r.wsl_homes(&probe);
         assert_eq!(homes.len(), 1);
         assert_eq!(homes[0].distro, "Ubuntu-24.04");
+        // `PathBuf::join` uses the host separator, so compare the Windows-normalized key on every host.
         assert_eq!(
-            homes[0].path,
-            PathBuf::from(r"\\wsl.localhost\Ubuntu-24.04\home\dev")
+            normalize_path_key_for(&homes[0].path.to_string_lossy(), TargetOs::Windows),
+            r"\\wsl.localhost\ubuntu-24.04\home\dev"
         );
 
         let roots = r.agent_roots(AgentHome::Codex, &homes);
