@@ -1,14 +1,26 @@
-# Publishes TokenCat-macOS.zip and TokenCat-Windows.zip as one GitHub Release when the version in build.sh changes on main.
-# The in-app updaters read /releases/latest, so the tag (v<version>), the asset names and the zip layouts (TokenCat.app at
-# the root; TokenCat.exe and LICENSE as flat entries) are a contract with the apps. Mac apps up to 0.18.1 look only for
-# TokenCat.zip, so the same file is attached under that name too until those versions no longer need it. A failing Windows
-# build blocks the release.
+# Publishes TokenCat v2 (Rust workspace + Tauri v2 app in app/) as one GitHub Release when the workspace version changes
+# on main. The in-app updaters — every v0.x app (Swift on macOS, .NET on Windows) and v2's tokencat-updater — read
+# /releases/latest, so these are a contract with installed apps and must not change:
+#
+#   - tag `v<X.Y.Z>`, newer than the current latest release, not a draft or prerelease;
+#   - TokenCat-macOS.zip: `TokenCat.app` alone at the zip root, CFBundleIdentifier `dev.seuput.TokenCat`,
+#     CFBundleShortVersionString == version, an executable for both arm64 and x86_64 (the v0.x updater refuses a
+#     bundle without the running Mac's architecture), `codesign --verify --deep --strict` passing;
+#   - TokenCat.zip: the same bytes, for Mac apps up to 0.18.1;
+#   - TokenCat-Windows.zip: exactly `TokenCat.exe` and `LICENSE` as flat entries, ProductVersion == version;
+#   - each asset's GitHub `digest` (sha256:<hex>) — every updater refuses an asset without it — and, as the v2 fallback,
+#     `**<asset>** · … · SHA-256 `<hex>`` lines plus a `<hex>  <asset>` checksum block in the release notes.
+#
+# The version lives in three files that must agree: Cargo.toml [workspace.package].version,
+# app/src-tauri/tauri.conf.json `version` and app/package.json `version`. A prerelease version (2.0.0-alpha.1) is built
+# and checked but never published: v0.x updaters read "2.0.0-alpha.1" as 2.0.0 and would offer it as final.
+# A failing Windows or macOS build blocks the release.
 name: Release
 
 on:
   push:
     branches: [main]
-    paths: [build.sh]
+    paths: [Cargo.toml, app/src-tauri/tauri.conf.json]
   workflow_dispatch:
 
 permissions:
@@ -24,6 +36,10 @@ defaults:
   run:
     shell: bash
 
+env:
+  CARGO_TERM_COLOR: always
+  NODE_VERSION: '24'
+
 jobs:
   version:
     name: 버전 확인
@@ -31,56 +47,73 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.read.outputs.version }}
-      build: ${{ steps.read.outputs.build }}
       tag: ${{ steps.read.outputs.tag }}
       exists: ${{ steps.read.outputs.exists }}
+      publish: ${{ steps.read.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: read
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(sed -n 's|.*<key>CFBundleShortVersionString</key><string>\([^<]*\)</string>.*|\1|p' build.sh)
-          build=$(sed -n 's|.*<key>CFBundleVersion</key><string>\([^<]*\)</string>.*|\1|p' build.sh)
-          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! $build =~ ^[0-9]+$ ]]; then
-            echo "::error file=build.sh::버전을 읽지 못했습니다 (version='$version', build='$build')"
+          # [workspace.package].version from the root Cargo.toml (the first `version =` inside that table).
+          cargo_version=$(awk '
+            /^\[/ { table = $0; next }
+            table == "[workspace.package]" && /^[[:space:]]*version[[:space:]]*=/ {
+              sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; exit
+            }' Cargo.toml)
+          tauri_version=$(jq -r '.version // empty' app/src-tauri/tauri.conf.json)
+          npm_version=$(jq -r '.version // empty' app/package.json)
+          echo "Cargo.toml $cargo_version · tauri.conf.json $tauri_version · package.json $npm_version"
+          if [[ -z $cargo_version || $cargo_version != "$tauri_version" || $cargo_version != "$npm_version" ]]; then
+            echo "::error file=Cargo.toml::버전이 서로 다릅니다: Cargo.toml '$cargo_version', app/src-tauri/tauri.conf.json '$tauri_version', app/package.json '$npm_version'"
+            exit 1
+          fi
+          version=$cargo_version
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error file=Cargo.toml::'$version'은 semver 버전이 아닙니다."
             exit 1
           fi
           tag="v$version"
+          # Only X.Y.Z is published (see the header). A prerelease still runs both builds as a release rehearsal.
+          if [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then publish=true; else
+            publish=false
+            echo "::notice::$version은 프리릴리스 버전이라 빌드와 검사만 하고 게시하지 않습니다."
+          fi
           # ls-remote exits 2 when the tag is missing; any other failure stops the run.
           status=0
           git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null || status=$?
           case $status in
             0) exists=true; echo "::notice::$tag 태그가 이미 있어 릴리스를 건너뜁니다." ;;
-            2) exists=false; echo "$tag 릴리스를 만듭니다 (build $build)." ;;
+            2) exists=false; echo "$tag 빌드를 시작합니다 (게시: $publish)." ;;
             *) exit "$status" ;;
           esac
           # The release notes list the changes from this version's CHANGELOG.md entry.
-          if [[ $exists == false ]] && ! grep -qxF "## $version" CHANGELOG.md; then
+          if [[ $exists == false && $publish == true ]] && ! grep -qxF "## $version" CHANGELOG.md; then
             echo "::error file=CHANGELOG.md::CHANGELOG.md에 '## $version' 항목이 없습니다."
             exit 1
           fi
-          # The new release becomes /releases/latest, which the app compares against: it must be newer than the current one.
-          if [[ $exists == false ]]; then
+          # The new release becomes /releases/latest, which the apps compare against: it must be newer than the current one.
+          if [[ $exists == false && $publish == true ]]; then
             latest=""
             if ! latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>"$RUNNER_TEMP/latest.err"); then
               if grep -q "HTTP 404" "$RUNNER_TEMP/latest.err"; then latest=""; else cat "$RUNNER_TEMP/latest.err"; exit 1; fi
             fi
             current=${latest#v}
             if [[ -n $current && ( $current == "$version" || $(printf '%s\n' "$current" "$version" | sort -V | tail -n 1) != "$version" ) ]]; then
-              echo "::error file=build.sh::$version은 현재 최신 릴리스 $latest보다 새 버전이 아닙니다."
+              echo "::error file=Cargo.toml::$version은 현재 최신 릴리스 $latest보다 새 버전이 아닙니다."
               exit 1
             fi
           fi
-          { echo "version=$version"; echo "build=$build"; echo "tag=$tag"; echo "exists=$exists"; } >> "$GITHUB_OUTPUT"
+          { echo "version=$version"; echo "tag=$tag"; echo "exists=$exists"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
 
-  # The Windows exe must be built on Windows: only there does the SDK write the version resource the updater checks.
+  # The Windows exe is built on Windows: tauri-build writes the version resource (ProductVersion) the v0.x updater checks.
   windows:
     name: Windows 빌드
     needs: version
     if: needs.version.outputs.exists == 'false'
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     outputs:
       sha256: ${{ steps.zip.outputs.sha256 }}
     env:
@@ -88,53 +121,67 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+      - name: Rust 도구
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          global-json-file: windows/global.json
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
 
-      - name: 빌드
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: release-windows
+
+      # cargo embeds app/dist into the exe (the `custom-protocol` feature), so the frontend is built first.
+      - name: 프런트엔드 빌드
+        working-directory: app
         run: |
-          dotnet --info
-          dotnet build windows/TokenCat.Windows.slnx -c Release -warnaserror
+          npm ci
+          npm run build
 
-      - name: 게시
-        run: |
-          dotnet publish windows/TokenCat.App -c Release -o publish
-          if [[ $(ls publish) != TokenCat.exe ]]; then
-            echo "::error::publish에 TokenCat.exe 말고 다른 파일이 있습니다: $(ls publish | tr '\n' ' ')"
-            exit 1
-          fi
+      - name: 테스트
+        run: cargo test --workspace --locked
 
-      # App checks plus the Core suites (the same Suites.RunAll as TokenCat.Checks).
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked
+
+      - name: 릴리스 빌드
+        run: cargo build --release -p tokencat-app --locked
+
+      # Git Bash waits for the GUI-subsystem exe and keeps its exit code (PowerShell's `&` would not wait).
       - name: 자체 검사
-        run: ./publish/TokenCat.exe --self-test
+        run: ./target/release/TokenCat.exe --self-test
 
-      # The version comes from build.sh through Directory.Build.props; the updater compares it with the tag.
+      # The v0.x Windows updater compares the exe's ProductVersion with the tag before swapping it in.
       - name: 버전 확인
         shell: pwsh
         run: |
-          $product = (Get-Item publish/TokenCat.exe).VersionInfo.ProductVersion
-          if ($product -ne $env:VERSION) { Write-Error "TokenCat.exe ProductVersion '$product'이 태그 버전 ${env:VERSION}과 다릅니다."; exit 1 }
+          $product = (Get-Item target/release/TokenCat.exe).VersionInfo.ProductVersion
+          Write-Output "TokenCat.exe ProductVersion $product · release $env:VERSION"
+          if ($product -ne $env:VERSION) { Write-Error "TokenCat.exe ProductVersion '$product'이 릴리스 버전 ${env:VERSION}과 다릅니다."; exit 1 }
 
       - name: 압축
         id: zip
         shell: pwsh
         run: |
-          Compress-Archive -Path publish/TokenCat.exe, LICENSE -DestinationPath TokenCat-Windows.zip
+          New-Item -ItemType Directory -Force stage | Out-Null
+          Copy-Item target/release/TokenCat.exe, LICENSE stage/
+          Compress-Archive -Path stage/TokenCat.exe, stage/LICENSE -DestinationPath TokenCat-Windows.zip
+          # Exactly TokenCat.exe and LICENSE as flat entries, as every updater requires.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path TokenCat-Windows.zip))
+          $names = ($zip.Entries | ForEach-Object FullName | Sort-Object) -join ','
+          $zip.Dispose()
+          if ($names -cne 'LICENSE,TokenCat.exe') { Write-Error "TokenCat-Windows.zip 항목이 '$names'입니다."; exit 1 }
           $sha256 = (Get-FileHash TokenCat-Windows.zip -Algorithm SHA256).Hash.ToLowerInvariant()
           Write-Output "TokenCat-Windows.zip $((Get-Item TokenCat-Windows.zip).Length) bytes, SHA-256 $sha256"
           Add-Content -Path $env:GITHUB_OUTPUT -Value "sha256=$sha256"
-
-      # The updater's steps on this very zip: extract rules, version, rename-replace, relaunch, cleanup.
-      - name: 업데이트 자체 검사
-        run: ./publish/TokenCat.exe --update-selftest TokenCat-Windows.zip
-
-      - name: 텔레메트리 수명 주기 검사
-        run: ./publish/TokenCat.exe --telemetry-lifecycle-checks
-
-      # Renders the fixture dashboard and Settings offscreen: the only step that caught the 0.11.0 first-run card crash.
-      - name: 스냅숏
-        run: ./publish/TokenCat.exe --snapshot snapshots
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -143,46 +190,76 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  release:
-    name: 빌드와 릴리스
-    needs: [version, windows]
+  macos:
+    name: macOS 빌드
+    needs: version
     if: needs.version.outputs.exists == 'false'
-    # Newest GA image (macOS 26, arm64). Its default Xcode is the newest stable one installed.
-    runs-on: macos-26
-    timeout-minutes: 30
-    permissions:
-      contents: write
+    runs-on: macos-latest
+    timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.zip.outputs.sha256 }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      BUILD: ${{ needs.version.outputs.build }}
-      TAG: ${{ needs.version.outputs.tag }}
-      APP: dist/TokenCat.app
-      WINDOWS_SHA256: ${{ needs.windows.outputs.sha256 }}
+      TARGET: universal-apple-darwin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
 
       - name: 도구 버전
         run: |
           sw_vers
           xcodebuild -version
-          swift --version
 
-      - name: 빌드
-        run: ./build.sh
-
-      - name: 자체 검사
+      # Universal (arm64 + x86_64), like every v0.x Mac release: Intel installs must be able to update too.
+      - name: Rust 도구
         run: |
-          "$APP/Contents/MacOS/TokenCat" --self-test
-          "$APP/Contents/MacOS/TokenCat" --telemetry-lifecycle-checks
-          if /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
-            /usr/bin/arch -x86_64 "$APP/Contents/MacOS/TokenCat" --self-test
-          else
-            echo "::warning::Rosetta가 없어 x86_64 자체 검사를 건너뜁니다."
-          fi
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustc --version
+          cargo --version
 
-      - name: 아키텍처·버전·서명 확인
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: release-macos
+
+      - name: 프런트엔드 빌드
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+
+      - name: 테스트
+        run: cargo test --workspace --locked
+
+      # tauri.conf.json's beforeBuildCommand rebuilds app/dist; the arguments after `--` go to cargo.
+      - name: 앱 번들 빌드
+        working-directory: app
+        run: npx tauri build --bundles app --target "$TARGET" -- --locked
+
+      - name: 번들 찾기
+        run: |
+          app="target/$TARGET/release/bundle/macos/TokenCat.app"
+          if [[ ! -d $app ]]; then
+            echo "::error::$app이 없습니다."
+            find target -maxdepth 5 -name '*.app' -type d
+            exit 1
+          fi
+          echo "APP=$app" >> "$GITHUB_ENV"
+
+      # The v0.x updater runs `codesign --verify --deep --strict` on the new bundle; lipo leaves the universal binary
+      # unsigned, so the whole bundle is signed ad hoc here.
+      - name: 서명
+        run: |
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: 아키텍처·번들 ID·버전 확인
         run: |
           binary="$APP/Contents/MacOS/TokenCat"
           archs=$(lipo -archs "$binary")
@@ -191,38 +268,103 @@ jobs:
             echo "::error::universal 바이너리가 아닙니다: $archs"
             exit 1
           fi
-          for arch in arm64 x86_64; do echo "$arch:"; vtool -arch "$arch" -show-build "$binary" | grep -E 'minos|sdk'; done
           plist="$APP/Contents/Info.plist"
+          id=$(plutil -extract CFBundleIdentifier raw "$plist")
           short=$(plutil -extract CFBundleShortVersionString raw "$plist")
-          bundle=$(plutil -extract CFBundleVersion raw "$plist")
-          if [[ $short != "$VERSION" || $bundle != "$BUILD" ]]; then
-            echo "::error::Info.plist 버전 $short ($bundle)이 태그 $TAG (build $BUILD)와 다릅니다."
+          echo "CFBundleIdentifier $id · CFBundleShortVersionString $short"
+          if [[ $id != dev.seuput.TokenCat ]]; then
+            echo "::error::CFBundleIdentifier '$id'이 dev.seuput.TokenCat이 아닙니다."
             exit 1
           fi
-          codesign --verify --deep --strict --verbose=2 "$APP"
+          if [[ $short != "$VERSION" ]]; then
+            echo "::error::CFBundleShortVersionString '$short'이 릴리스 버전 $VERSION과 다릅니다."
+            exit 1
+          fi
+
+      - name: 자체 검사
+        run: |
+          "$APP/Contents/MacOS/TokenCat" --self-test
+          if /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+            /usr/bin/arch -x86_64 "$APP/Contents/MacOS/TokenCat" --self-test
+          else
+            echo "::warning::Rosetta가 없어 x86_64 자체 검사를 건너뜁니다."
+          fi
 
       - name: 압축
         id: zip
         run: |
           ditto -c -k --sequesterRsrc --keepParent "$APP" TokenCat-macOS.zip
+          # Exactly one top-level item, TokenCat.app, as the v0.x updater requires after `ditto -x -k`.
+          check=$(mktemp -d)
+          ditto -x -k TokenCat-macOS.zip "$check"
+          top=$(ls -A "$check" | grep -v -e '^\.' -e '^__MACOSX$' | tr '\n' ' ')
+          if [[ $top != "TokenCat.app " ]]; then
+            echo "::error::TokenCat-macOS.zip 최상위 항목이 '$top'입니다."
+            exit 1
+          fi
+          codesign --verify --deep --strict "$check/TokenCat.app"
+          rm -rf "$check"
           # The legacy name for Mac apps up to 0.18.1: the same bytes, so the same digest.
           cp TokenCat-macOS.zip TokenCat.zip
           sha256=$(shasum -a 256 TokenCat-macOS.zip | cut -d ' ' -f 1)
           echo "TokenCat-macOS.zip $(stat -f %z TokenCat-macOS.zip) bytes, SHA-256 $sha256"
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: macos-release
+          path: |
+            TokenCat-macOS.zip
+            TokenCat.zip
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    name: 릴리스
+    needs: [version, windows, macos]
+    if: needs.version.outputs.exists == 'false' && needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+      SHA256: ${{ needs.macos.outputs.sha256 }}
+      WINDOWS_SHA256: ${{ needs.windows.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: 자산 받기
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: '*-release'
+          merge-multiple: true
+
+      - name: 자산 확인
+        run: |
+          for asset in "TokenCat-macOS.zip=$SHA256" "TokenCat.zip=$SHA256" "TokenCat-Windows.zip=$WINDOWS_SHA256"; do
+            name=${asset%%=*} expected=${asset#*=}
+            actual=$(sha256sum "$name" | cut -d ' ' -f 1)
+            echo "$name $(stat -c %s "$name") bytes, SHA-256 $actual"
+            if [[ ! $expected =~ ^[0-9a-f]{64}$ || $actual != "$expected" ]]; then
+              echo "::error::받은 $name SHA-256 $actual이 빌드의 '$expected'과 다릅니다."
+              exit 1
+            fi
+          done
+
+      # `**<asset>** · … · SHA-256 `<hex>`` and `<hex>  <asset>` are the lines tokencat-updater falls back to when GitHub
+      # reports no digest (crates/tokencat-updater/src/release.rs, sha256_from_notes); keep them on one line each.
       - name: 릴리스 노트
-        env:
-          SHA256: ${{ steps.zip.outputs.sha256 }}
         run: |
           repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           previous=$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)
           {
-            echo "TokenCat is a macOS app whose pixel cat in the menu bar tells you what your Codex and Claude Code sessions are doing right now."
+            echo "TokenCat shows what every AI agent and LLM app on your computer is doing right now, with a pixel cat in the menu bar or notification area. Everything stays on this computer."
             echo
-            echo "TokenCat은 Codex와 Claude Code 세션이 지금 무엇을 하는지 메뉴 막대의 픽셀 고양이로 알려 주는 macOS 앱입니다."
-            echo
-            echo "The Windows version, which lives in the notification area, is attached too · 알림 영역에서 실행되는 Windows 버전도 함께 올립니다."
+            echo "TokenCat은 이 컴퓨터의 AI 에이전트와 LLM 앱이 지금 무엇을 하는지 메뉴 막대·알림 영역의 픽셀 고양이로 알려 줍니다. 모든 데이터는 이 컴퓨터 안에만 있습니다."
             echo
             echo "## Changes · 변경 사항"
             awk -v heading="## $VERSION" '$0 == heading { on = 1; next } on && /^## / { exit } on' CHANGELOG.md
@@ -230,122 +372,46 @@ jobs:
             if [[ -n $previous ]]; then
               echo "Full comparison · 전체 비교: [$previous...$TAG]($repo_url/compare/$previous...$TAG)"
             else
-              echo "This is the first release. Changes so far are in the [commit history]($repo_url/commits/$TAG)."
-              echo
-              echo "첫 릴리스입니다. 지금까지의 변경은 [커밋 기록]($repo_url/commits/$TAG)에서 볼 수 있습니다."
+              echo "Changes so far are in the [commit history]($repo_url/commits/$TAG). · 지금까지의 변경은 [커밋 기록]($repo_url/commits/$TAG)에 있습니다."
             fi
             cat <<NOTES
 
-          ## Install on macOS
+          ## Update · 업데이트
 
-          Runs on macOS 13 or later, on Apple silicon and Intel Macs (universal).
+          TokenCat 0.9.0 or later updates itself to this version from the **Update** button (or its automatic check): the same \`TokenCat.app\` / \`TokenCat.exe\` is replaced in place, and the language and automatic-update settings are carried over. · TokenCat 0.9.0 이상은 **업데이트** 버튼(또는 자동 확인)으로 이 버전으로 바로 바뀝니다. 같은 \`TokenCat.app\`·\`TokenCat.exe\` 자리에 교체되며 언어와 자동 업데이트 설정이 이어집니다.
 
-          1. Download **TokenCat-macOS.zip** below, unzip it and move \`TokenCat.app\` to the **Applications** folder.
-          2. The app has no Developer ID signature or Apple notarization, so macOS blocks it the first time you open it. You only need to allow it once.
-             - **macOS 15 and later**: open the app and click **Done** in the window saying it was blocked. In **System Settings › Privacy & Security**, under **Security**, click **Open Anyway**, then click **Open Anyway** again in the window that appears and confirm with your password.
-             - **macOS 13–14**: in Finder, Control-click (or right-click) the app and choose **Open**, then click **Open** again in the confirmation window.
-          3. You can also install from the terminal. A file downloaded with curl gets no quarantine attribute, so the windows above don't appear; check first that the SHA-256 matches the value below.
+          ## Install on macOS · macOS에 설치
 
-             \`\`\`sh
-             curl -fL $repo_url/releases/latest/download/TokenCat-macOS.zip -o /tmp/TokenCat.zip \\
-               && shasum -a 256 /tmp/TokenCat.zip
-             \`\`\`
+          Apple silicon and Intel Macs (universal). · Apple silicon과 Intel Mac(universal).
 
-             If it matches, unzip the new app first, then replace the existing one. If unzipping fails, the existing app isn't removed.
+          1. Download **TokenCat-macOS.zip**, unzip it and move \`TokenCat.app\` to **Applications**. · **TokenCat-macOS.zip**을 내려받아 풀고 \`TokenCat.app\`을 **응용 프로그램** 폴더로 옮깁니다.
+          2. The app is ad-hoc signed without Apple notarization, so allow it once: on macOS 15+, **System Settings › Privacy & Security › Open Anyway**; on earlier versions, Control-click the app and choose **Open**. · Apple 공증이 없는 ad-hoc 서명 앱이라 한 번 허용합니다. macOS 15 이상은 **시스템 설정 › 개인정보 보호 및 보안 › 그래도 열기**, 이전 버전은 Control-클릭 후 **열기**.
 
-             \`\`\`sh
-             rm -rf /tmp/TokenCat-new && ditto -x -k /tmp/TokenCat.zip /tmp/TokenCat-new \\
-               && { pkill -x TokenCat; rm -rf /Applications/TokenCat.app; } \\
-               && mv /tmp/TokenCat-new/TokenCat.app /Applications/ \\
-               && open /Applications/TokenCat.app
-             \`\`\`
+          ## Install on Windows · Windows에 설치
 
-          If you already use 0.9.0 or later, you can install it right away with the **Update** button at the bottom of the dashboard.
+          Windows 10 and 11 (x64), no installer. Uses the Microsoft Edge WebView2 Runtime (built into Windows 11). · Windows 10·11(x64), 설치 프로그램 없음. Microsoft Edge WebView2 런타임을 사용합니다(Windows 11에는 기본 포함).
 
-          > **On first launch, TokenCat changes client settings automatically.** To receive measurements, it adds local OTLP settings that send to this Mac (\`127.0.0.1:16493\`) to Codex \`~/.codex/config.toml\` and Claude Code \`~/.claude/settings.json\` (creating them if they don't exist yet), and to receive Claude usage limits, it wraps the Claude Code \`statusLine\` command with the TokenCat bridge (\`~/Library/Application Support/TokenCat/claude-statusline.sh\`). The bridge sends the status JSON only to \`127.0.0.1\` and runs the original command unchanged, so the status line output stays the same. The originals are backed up to \`~/Library/Application Support/TokenCat/telemetry-backups/\` first, and prompt and response text logging is turned off. To undo it, quit TokenCat and run \`/Applications/TokenCat.app/Contents/MacOS/TokenCat --disconnect-telemetry\`. Even if automatic restore is refused because a config file changed after connecting, a status line that is still exactly the bridge command is restored. Don't delete \`~/Library/Application Support/TokenCat/\` while \`settings.json\` still points to \`claude-statusline.sh\`.
+          1. Extract **TokenCat-Windows.zip** (\`TokenCat.exe\` and \`LICENSE\`) to \`%LOCALAPPDATA%\Programs\TokenCat\` and run \`TokenCat.exe\` from there. · **TokenCat-Windows.zip**(\`TokenCat.exe\`, \`LICENSE\`)을 \`%LOCALAPPDATA%\Programs\TokenCat\`에 풀고 그곳에서 실행합니다.
+          2. The app isn't code-signed: in SmartScreen click **More info › Run anyway**. · 코드 서명이 없으므로 SmartScreen에서 **추가 정보 › 실행**을 누릅니다.
 
-          **TokenCat-macOS.zip** · universal (arm64 · x86_64) · ad-hoc signed · SHA-256 \`$SHA256\` · **TokenCat.zip** is the same file, kept for TokenCat 0.18.1 and earlier to update
+          More in the README: [Install]($repo_url#install). · 자세한 내용: [설치]($repo_url/blob/main/README.ko.md#설치).
 
-          ## Install on Windows
+          ## Files · 파일
 
-          Runs on Windows 10 and 11 (x64). There's no installer.
+          - **TokenCat-macOS.zip** · universal (arm64 · x86_64) · ad-hoc signed · SHA-256 \`$SHA256\`
+          - **TokenCat.zip** · the same file as TokenCat-macOS.zip, for TokenCat 0.18.1 and earlier · SHA-256 \`$SHA256\`
+          - **TokenCat-Windows.zip** · Windows x64 · not code-signed · SHA-256 \`$WINDOWS_SHA256\`
 
-          1. Download **TokenCat-Windows.zip** below. If you right-click it and choose **Properties**, check **Unblock** and click **OK** before extracting, step 3 doesn't appear.
-          2. Extract the whole zip (\`TokenCat.exe\` and \`LICENSE\`) to \`%LOCALAPPDATA%\Programs\TokenCat\` and run \`TokenCat.exe\` from there. In PowerShell, \`Expand-Archive "\$HOME\Downloads\TokenCat-Windows.zip" "\$env:LOCALAPPDATA\Programs\TokenCat"\` creates the folder. Run from inside the zip or a temporary folder, it can't update itself.
-          3. The app isn't code-signed, so Microsoft Defender SmartScreen may show **Windows protected your PC**. Click **More info**, then **Run anyway** (the wording can differ between Windows versions). With **Smart App Control** on (Windows 11), unsigned apps are blocked with no way to allow a single one; TokenCat runs only with Smart App Control off.
-          4. The cat appears in the notification area. Windows 11 puts new icons in the overflow (**^**): drag the cat onto the taskbar, or turn it on in **Settings › Personalization › Taskbar › Other system tray icons**, to keep it in view.
-
-          > **On first launch, TokenCat changes client settings automatically.** It adds local OTLP settings that send to this PC (\`127.0.0.1:16493\`) to Codex \`%USERPROFILE%\.codex\config.toml\` and Claude Code \`%USERPROFILE%\.claude\settings.json\` (creating them if they don't exist yet). If Claude Code has no \`statusLine\`, it sets one to the TokenCat bridge (\`%LOCALAPPDATA%\TokenCat\claude-statusline.ps1\`, run by PowerShell), which sends the status JSON only to \`127.0.0.1\` and prints nothing. An existing \`statusLine\` is left as it is, and usage limits then come from the Claude desktop app's history. The originals are backed up to \`%LOCALAPPDATA%\TokenCat\telemetry-backups\` first, and prompt and response text logging is turned off. To undo it, quit TokenCat and run \`& "\$env:LOCALAPPDATA\Programs\TokenCat\TokenCat.exe" --disconnect-telemetry | Out-Host\` in PowerShell. Sessions running inside WSL aren't tracked yet.
-
-          **TokenCat-Windows.zip** · Windows x64 · not code-signed · SHA-256 \`$WINDOWS_SHA256\`
-
-          More in the README: [Install]($repo_url#install) · [Windows]($repo_url#windows).
-
-          ---
-
-          ## macOS에 설치
-
-          macOS 13 이상, Apple silicon과 Intel Mac에서 실행됩니다(universal).
-
-          1. 아래 **TokenCat-macOS.zip**을 내려받아 풀고 \`TokenCat.app\`을 **응용 프로그램** 폴더로 옮깁니다.
-          2. Developer ID 서명과 Apple 공증을 하지 않은 앱이라 처음 열 때 macOS가 막습니다. 한 번만 허용하면 됩니다.
-             - **macOS 15 이상**: 앱을 열고 막혔다는 창에서 **완료**를 누릅니다. **시스템 설정 › 개인정보 보호 및 보안**의 **보안** 항목에서 **그래도 열기**를 누르고, 다시 나오는 창에서 **그래도 열기**를 누른 뒤 암호로 확인합니다.
-             - **macOS 13–14**: Finder에서 앱을 Control-클릭(우클릭)하고 **열기**를 고른 뒤, 확인 창에서 다시 **열기**를 누릅니다.
-          3. 터미널로 설치할 수도 있습니다. curl로 받은 파일에는 격리 속성이 붙지 않아 위 확인 창이 나오지 않으므로, 먼저 SHA-256이 아래 값과 같은지 확인합니다.
-
-             \`\`\`sh
-             curl -fL $repo_url/releases/latest/download/TokenCat-macOS.zip -o /tmp/TokenCat.zip \\
-               && shasum -a 256 /tmp/TokenCat.zip
-             \`\`\`
-
-             값이 같으면 새 앱을 먼저 풀어 둔 뒤 기존 앱과 바꿉니다. 압축 풀기에 실패하면 기존 앱은 지우지 않습니다.
-
-             \`\`\`sh
-             rm -rf /tmp/TokenCat-new && ditto -x -k /tmp/TokenCat.zip /tmp/TokenCat-new \\
-               && { pkill -x TokenCat; rm -rf /Applications/TokenCat.app; } \\
-               && mv /tmp/TokenCat-new/TokenCat.app /Applications/ \\
-               && open /Applications/TokenCat.app
-             \`\`\`
-
-          이미 0.9.0 이상을 쓰고 있다면 상세 화면 아래쪽의 **업데이트** 버튼으로 바로 설치할 수 있습니다.
-
-          > **처음 실행하면 클라이언트 설정을 자동으로 바꿉니다.** 실측을 받기 위해 Codex \`~/.codex/config.toml\`과 Claude Code \`~/.claude/settings.json\`에 이 Mac(\`127.0.0.1:16493\`)으로 보내는 로컬 OTLP 전송 설정을 추가하고(파일이 없으면 새로 만듭니다), Claude 사용 한도를 받기 위해 Claude Code \`statusLine\` 명령을 TokenCat 브리지(\`~/Library/Application Support/TokenCat/claude-statusline.sh\`)로 감쌉니다. 브리지는 상태 JSON을 \`127.0.0.1\`로만 보내고 원래 명령을 그대로 실행하므로 상태 표시줄 출력은 바뀌지 않습니다. 원본은 \`~/Library/Application Support/TokenCat/telemetry-backups/\`에 먼저 백업하고 프롬프트·응답 본문 로깅은 끕니다. 되돌리려면 TokenCat을 종료한 뒤 \`/Applications/TokenCat.app/Contents/MacOS/TokenCat --disconnect-telemetry\`를 실행합니다. 연결 뒤 설정 파일이 바뀌어 자동 복구가 거부돼도 브리지 명령 그대로인 상태 표시줄은 원래대로 되돌립니다. \`settings.json\`이 아직 \`claude-statusline.sh\`를 가리키면 \`~/Library/Application Support/TokenCat/\`을 지우지 마세요.
-
-          **TokenCat-macOS.zip** · universal(arm64 · x86_64) · ad-hoc 서명 · SHA-256 \`$SHA256\` · **TokenCat.zip**은 같은 파일이며 TokenCat 0.18.1 이하의 업데이트용으로 함께 올립니다
-
-          ## Windows에 설치
-
-          Windows 10과 11(x64)에서 실행됩니다. 설치 프로그램은 없습니다.
-
-          1. 아래 **TokenCat-Windows.zip**을 내려받습니다. 압축을 풀기 전에 파일을 우클릭해 **속성**에서 **차단 해제**를 체크하고 **확인**을 누르면 3단계가 나오지 않습니다.
-          2. zip 전체(\`TokenCat.exe\`와 \`LICENSE\`)를 \`%LOCALAPPDATA%\Programs\TokenCat\`에 풀고 그곳에서 \`TokenCat.exe\`를 실행합니다. PowerShell에서 \`Expand-Archive "\$HOME\Downloads\TokenCat-Windows.zip" "\$env:LOCALAPPDATA\Programs\TokenCat"\`를 실행하면 폴더도 만듭니다. 압축 파일 안이나 임시 폴더에서 실행하면 스스로 업데이트할 수 없습니다.
-          3. 코드 서명을 하지 않은 앱이라 Microsoft Defender SmartScreen이 **Windows의 PC 보호** 창을 띄울 수 있습니다. **추가 정보**를 누른 뒤 **실행**을 누릅니다(Windows 버전에 따라 문구가 다를 수 있습니다). Windows 11에서 **스마트 앱 컨트롤**이 켜져 있으면 서명하지 않은 앱을 하나만 허용할 방법이 없어, 스마트 앱 컨트롤을 꺼야 실행됩니다.
-          4. 고양이는 알림 영역에 나타납니다. Windows 11은 새 아이콘을 숨겨진 아이콘(**^**)에 넣으므로, 고양이를 작업 표시줄로 끌어 놓거나 **설정 › 개인 설정 › 작업 표시줄 › 기타 시스템 트레이 아이콘**에서 켜면 계속 보입니다.
-
-          > **처음 실행하면 클라이언트 설정을 자동으로 바꿉니다.** Codex \`%USERPROFILE%\.codex\config.toml\`과 Claude Code \`%USERPROFILE%\.claude\settings.json\`에 이 PC(\`127.0.0.1:16493\`)로 보내는 로컬 OTLP 전송 설정을 추가합니다(파일이 없으면 새로 만듭니다). Claude Code에 \`statusLine\`이 없으면 TokenCat 브리지(\`%LOCALAPPDATA%\TokenCat\claude-statusline.ps1\`, PowerShell로 실행)로 설정합니다. 브리지는 상태 JSON을 \`127.0.0.1\`로만 보내고 아무것도 출력하지 않습니다. 이미 있는 \`statusLine\`은 그대로 두고, 이때 사용 한도는 Claude 데스크톱 앱 기록에서 읽습니다. 원본은 \`%LOCALAPPDATA%\TokenCat\telemetry-backups\`에 먼저 백업하고 프롬프트·응답 본문 로깅은 끕니다. 되돌리려면 TokenCat을 종료한 뒤 PowerShell에서 \`& "\$env:LOCALAPPDATA\Programs\TokenCat\TokenCat.exe" --disconnect-telemetry | Out-Host\`를 실행합니다. WSL 안에서 실행하는 세션은 아직 추적하지 않습니다.
-
-          **TokenCat-Windows.zip** · Windows x64 · 코드 서명 없음 · SHA-256 \`$WINDOWS_SHA256\`
-
-          자세한 내용은 README의 [설치]($repo_url/blob/main/README.ko.md#설치)와 [Windows]($repo_url/blob/main/README.ko.md#windows)에 있습니다.
+          \`\`\`text
+          $SHA256  TokenCat-macOS.zip
+          $SHA256  TokenCat.zip
+          $WINDOWS_SHA256  TokenCat-Windows.zip
+          \`\`\`
           NOTES
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
 
-      - name: Windows 자산 받기
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: windows-release
-
-      - name: Windows 자산 확인
-        run: |
-          actual=$(shasum -a 256 TokenCat-Windows.zip | cut -d ' ' -f 1)
-          echo "TokenCat-Windows.zip $(stat -f %z TokenCat-Windows.zip) bytes, SHA-256 $actual"
-          if [[ $actual != "$WINDOWS_SHA256" ]]; then
-            echo "::error::받은 TokenCat-Windows.zip SHA-256 $actual이 Windows 빌드의 $WINDOWS_SHA256과 다릅니다."
-            exit 1
-          fi
-
-      # A draft first: no tag and nothing the app can see until its asset digest is checked. A draft left by a failed
+      # A draft first: no tag and nothing the apps can see until its asset digests are checked. A draft left by a failed
       # run (drafts create no tag, so the version job runs again) is deleted before a new one is made.
       - name: 초안 릴리스 만들기
         id: draft
@@ -372,7 +438,6 @@ jobs:
       - name: 초안 자산 확인
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA256: ${{ steps.zip.outputs.sha256 }}
           ID: ${{ steps.draft.outputs.id }}
         run: |
           for asset in "TokenCat-macOS.zip=$SHA256" "TokenCat.zip=$SHA256" "TokenCat-Windows.zip=$WINDOWS_SHA256"; do
@@ -393,13 +458,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ID: ${{ steps.draft.outputs.id }}
-        run: gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -f make_latest=true --jq '.html_url'
+        run: gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -F prerelease=false -f make_latest=true --jq '.html_url'
 
-      # Read back what the app will see: /releases/latest must be this tag with the asset digest it verifies.
+      # Read back what the apps will see: /releases/latest must be this tag with the asset digests they verify.
       - name: 게시 결과 확인
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA256: ${{ steps.zip.outputs.sha256 }}
         run: |
           expected="$TAG"$'\t'false$'\t'false$'\t'"sha256:$SHA256"$'\t'"sha256:$SHA256"$'\t'"sha256:$WINDOWS_SHA256"
           for attempt in 1 2 3 4 5 6; do

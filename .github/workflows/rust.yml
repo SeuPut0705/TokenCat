@@ -1,0 +1,73 @@
+# Checks the TokenCat v2 workspace (crates/ + the Tauri app in app/) on pushes and pull requests, on both release
+# platforms, so a compile error, a failing test or a broken --self-test shows up before a version bump. The release
+# build itself is release.yml.
+name: Rust
+
+on:
+  push:
+    branches: [main, v2-rust]
+    paths: ['crates/**', 'app/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/rust.yml']
+  pull_request:
+    paths: ['crates/**', 'app/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/rust.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: 빌드와 검사 (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Rust 도구
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          rustc --version
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: 프런트엔드 빌드
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+
+      - name: 테스트
+        run: cargo test --workspace --locked
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked
+
+      - name: 릴리스 빌드
+        run: cargo build --release -p tokencat-app --locked
+
+      - name: 자체 검사
+        run: |
+          exe=target/release/TokenCat
+          [[ -f $exe.exe ]] && exe=$exe.exe
+          "./$exe" --self-test
