@@ -23,7 +23,7 @@ export function TopBar() {
   return (
     <header className="topbar" data-tauri-drag-region>
       <div className="brand" data-tauri-drag-region>
-        <CatMark size={26} />
+        <CatMark />
         <span className="brand__name">TokenCat</span>
         {dashboard && status && <span className="brand__version">v{status.app_version}</span>}
         {demo && (
