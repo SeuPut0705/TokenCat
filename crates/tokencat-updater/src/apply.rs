@@ -1217,7 +1217,12 @@ mod tests {
         let script = plan.script.as_ref().unwrap();
         assert_eq!(fs::read_to_string(script).unwrap(), WINDOWS_SWAP_PS1);
         assert_eq!(plan.relaunch_args, ["--updated-from", "0.26.0"]);
-        assert!(plan.helper.program.ends_with("powershell.exe"));
+        assert!(
+            plan.helper
+                .program
+                .to_string_lossy()
+                .ends_with("powershell.exe")
+        );
         let args: Vec<_> = plan
             .helper
             .args
