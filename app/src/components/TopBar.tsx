@@ -1,9 +1,9 @@
 // The window's title bar in both modes: brand, quick toggles and (in the dashboard) tabs and window controls.
 // It is also the drag handle of the undecorated window.
 
-import headUrl from "../assets/cat-head.png";
 import { useHub, type DashboardTab } from "../hub";
 import type { Language } from "../types";
+import { CatMark } from "./Cat";
 import { CloseIcon, CollapseIcon, ExpandIcon, MinimizeIcon, MoonIcon, SunIcon } from "./Icons";
 import { Segmented } from "./Shared";
 
@@ -23,7 +23,7 @@ export function TopBar() {
   return (
     <header className="topbar" data-tauri-drag-region>
       <div className="brand" data-tauri-drag-region>
-        <img className="brand__head" src={headUrl} alt="" width={24} height={22} />
+        <CatMark size={26} />
         <span className="brand__name">TokenCat</span>
         {dashboard && status && <span className="brand__version">v{status.app_version}</span>}
         {demo && (

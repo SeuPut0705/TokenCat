@@ -1,5 +1,5 @@
-// The expanded dashboard: the cat and totals on the left; filterable sessions, "Connect any AI" and collector
-// diagnostics (or the settings) on the right.
+// The expanded dashboard: the cat and totals on the left; the filterable live sessions (or the settings) on
+// the right. Detection is automatic, so it shows up only as a one-line status.
 
 import { Fragment, useMemo, useState } from "react";
 
@@ -15,11 +15,10 @@ import {
   secondsSince,
 } from "../format";
 import { useHub, useNow } from "../hub";
-import { moodLineKey, relativeTime, type MessageKey, type Translate } from "../i18n";
-import type { CollectorHealth, HubSnapshot, SessionRecord, TokenUsage } from "../types";
+import { moodLineKey, relativeTime, type MessageKey } from "../i18n";
+import type { HubSnapshot, SessionRecord, TokenUsage } from "../types";
 import { CatStage } from "./Cat";
-import { collectorStatus } from "./Flyout";
-import { ChevronIcon, PlugIcon } from "./Icons";
+import { ChevronIcon } from "./Icons";
 import {
   Avatar,
   SourceChips,
@@ -30,7 +29,7 @@ import {
   sessionTitle,
 } from "./SessionParts";
 import { Settings } from "./Settings";
-import { CopyButton, HubDown, Stats, UpdateBanner } from "./Shared";
+import { AutoStatus, HubDown, Stats, UpdateBanner } from "./Shared";
 import { TopBar } from "./TopBar";
 
 // ---------------------------------------------------------------------------------------------------------
@@ -316,125 +315,6 @@ function SessionsCard({ snapshot }: { snapshot: HubSnapshot }) {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Connect any AI and collectors
-// ---------------------------------------------------------------------------------------------------------
-
-function connectSnippets(hubUrl: string) {
-  const curl = [
-    `curl -X POST ${hubUrl}/v1/events \\`,
-    `  -H "Content-Type: application/json" \\`,
-    `  -d '{"session_id":"my-agent-1","provider":"my-agent",`,
-    `       "model":"gpt-5","state":"running","input_tokens":1200,`,
-    `       "output_tokens":300,"output_tps":42.5}'`,
-  ].join("\n");
-  const otlp = [
-    `OTEL_EXPORTER_OTLP_ENDPOINT=${hubUrl}`,
-    `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`,
-  ].join("\n");
-  return { curl, otlp };
-}
-
-function ConnectCard() {
-  const { t, config, status } = useHub();
-  const hubUrl = `http://${status?.ingest_addr ?? config?.bind_addr ?? "127.0.0.1:16493"}`;
-  const { curl, otlp } = connectSnippets(hubUrl);
-  return (
-    <section className="card connect">
-      <header className="card__head">
-        <h2 className="card__title">
-          <PlugIcon size={15} />
-          {t("connect.title")}
-        </h2>
-        <div className="connect__hub">
-          <code>{hubUrl}</code>
-          <CopyButton text={hubUrl} label={t("connect.hub")} />
-        </div>
-      </header>
-      <p className="card__lead">{t("connect.lead")}</p>
-      <div className="snippet">
-        <div className="snippet__head">
-          <span className="eyebrow">{t("connect.events")} · POST /v1/events</span>
-          <CopyButton text={curl} label="curl" />
-        </div>
-        <pre>
-          <code>{curl}</code>
-        </pre>
-      </div>
-      <div className="snippet" data-off={config?.enable_otlp === false || undefined}>
-        <div className="snippet__head">
-          <span className="eyebrow">{t("connect.otlp")}</span>
-          <CopyButton text={otlp} label="OTLP" />
-        </div>
-        <pre>
-          <code>{otlp}</code>
-        </pre>
-        <p className="snippet__note">
-          {t(config?.enable_otlp === false ? "connect.otlpOff" : "connect.otlpNote")}
-        </p>
-      </div>
-    </section>
-  );
-}
-
-function collectorLabel(collector: CollectorHealth, t: Translate): string {
-  const status = collectorStatus(collector);
-  if (status === "off") return t("collectors.disabled");
-  if (status === "bad") return t("collectors.unhealthy");
-  return collector.last_heartbeat ? t("collectors.healthy") : t("collectors.pending");
-}
-
-function CollectorsCard({ collectors }: { collectors: CollectorHealth[] }) {
-  const { t } = useHub();
-  const now = useNow(1000);
-  return (
-    <section className="card collectors">
-      <header className="card__head">
-        <h2 className="card__title">{t("collectors.title")}</h2>
-      </header>
-      {collectors.length === 0 ? (
-        <p className="muted">{t("collectors.none")}</p>
-      ) : (
-        <ul className="collectors__list">
-          {collectors.map((collector) => {
-            const status = collectorStatus(collector);
-            const beat =
-              status === "off"
-                ? DASH
-                : collector.last_heartbeat
-                  ? relativeTime(t, secondsSince(collector.last_heartbeat, now))
-                  : t("collectors.noHeartbeat");
-            return (
-              <li key={collector.name} className="collector" data-status={status}>
-                <span className="pill__dot" aria-hidden="true" />
-                <div className="collector__main">
-                  <div className="collector__top">
-                    <span className="collector__name">{collector.name}</span>
-                    <span className="collector__status">{collectorLabel(collector, t)}</span>
-                  </div>
-                  <p className="collector__detail" title={collector.detail ?? undefined}>
-                    {collector.detail ?? DASH}
-                  </p>
-                </div>
-                <dl className="collector__facts">
-                  <div>
-                    <dt>{t("collectors.heartbeat")}</dt>
-                    <dd>{beat}</dd>
-                  </div>
-                  <div>
-                    <dt>{t("collectors.events")}</dt>
-                    <dd className="num">{collector.events_ingested.toLocaleString("en-US")}</dd>
-                  </div>
-                </dl>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------------------
 // Layout
 // ---------------------------------------------------------------------------------------------------------
 
@@ -469,6 +349,7 @@ export function Dashboard() {
                 <TokenBreakdown usage={total} />
               </section>
               <UpdateBanner update={snapshot.update} />
+              <AutoStatus collectors={snapshot.collectors} />
             </>
           ) : (
             <HubDown status={status} />
@@ -486,10 +367,6 @@ export function Dashboard() {
                   <HubDown status={status} />
                 </section>
               )}
-              <div className="dashboard__row">
-                <ConnectCard />
-                <CollectorsCard collectors={snapshot?.collectors ?? []} />
-              </div>
             </>
           )}
         </main>

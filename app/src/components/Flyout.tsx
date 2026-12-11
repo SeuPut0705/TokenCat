@@ -3,7 +3,7 @@
 import { isOsOnly } from "../format";
 import { useHub } from "../hub";
 import { moodLineKey } from "../i18n";
-import type { CollectorHealth, HubSnapshot, SessionRecord } from "../types";
+import type { HubSnapshot, SessionRecord } from "../types";
 import { CatStage } from "./Cat";
 import { GearIcon } from "./Icons";
 import {
@@ -15,7 +15,7 @@ import {
   sessionSubtitle,
   sessionTitle,
 } from "./SessionParts";
-import { HubDown, Stats, UpdateBanner } from "./Shared";
+import { AutoStatus, HubDown, Stats, UpdateBanner } from "./Shared";
 import { TopBar } from "./TopBar";
 
 function FeedRow({ session }: { session: SessionRecord }) {
@@ -40,51 +40,6 @@ function FeedRow({ session }: { session: SessionRecord }) {
       </div>
     </li>
   );
-}
-
-/** Short pill names; the hub's collector names stay as they are everywhere else. */
-const PILL_NAMES: Record<string, string> = { "os-llm-detector": "os-llm" };
-const PILL_ORDER = ["ingest", "os-llm-detector", "file-watcher", "momo", "updater"];
-
-export function collectorStatus(collector: CollectorHealth): "off" | "ok" | "bad" {
-  if (!collector.enabled) return "off";
-  return collector.healthy ? "ok" : "bad";
-}
-
-function CollectorPills({ collectors }: { collectors: CollectorHealth[] }) {
-  const { t } = useHub();
-  const sorted = [...collectors].sort((a, b) => rank(a.name) - rank(b.name));
-  return (
-    <ul className="pills" aria-label={t("collectors.title")}>
-      {sorted.map((collector) => {
-        const status = collectorStatus(collector);
-        const label = t(
-          status === "ok"
-            ? "collectors.healthy"
-            : status === "bad"
-              ? "collectors.unhealthy"
-              : "collectors.disabled",
-        );
-        return (
-          <li
-            key={collector.name}
-            className="pill"
-            data-status={status}
-            title={`${collector.name} · ${label}${collector.detail ? ` · ${collector.detail}` : ""}`}
-          >
-            <span className="pill__dot" aria-hidden="true" />
-            {PILL_NAMES[collector.name] ?? collector.name}
-            <span className="sr-only">{label}</span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function rank(name: string): number {
-  const index = PILL_ORDER.indexOf(name);
-  return index === -1 ? PILL_ORDER.length : index;
 }
 
 function Feed({ snapshot }: { snapshot: HubSnapshot }) {
@@ -138,7 +93,7 @@ export function Flyout() {
         <HubDown status={status} />
       )}
       <footer className="flyout__foot">
-        <CollectorPills collectors={snapshot?.collectors ?? []} />
+        <AutoStatus collectors={snapshot?.collectors ?? []} />
         <button
           type="button"
           className="icon-button"
