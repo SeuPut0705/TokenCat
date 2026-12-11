@@ -8,7 +8,19 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+file-id = "0.2"
+notify = "8"
+serde.workspace = true
+serde_json.workspace = true
 tokencat-core.workspace = true
+tokio = { workspace = true, features = ["process"] }
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio-util.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,137 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+use tokencat_core::{
+    ActivityState, CollectorHealth, IngestEvent, ParseError, ParserEnv, ProviderKind,
+    SessionUpsert, SourceKind, SpeedMeasurement, TokenUsage,
+};
+
+pub(crate) fn json(line: &str) -> Result<Value, ParseError> {
+    serde_json::from_str(line.trim_start_matches('\u{feff}'))
+        .map_err(|_| ParseError::Malformed("invalid JSON".into()))
+}
+
+pub(crate) fn timestamp(value: &Value) -> Option<DateTime<Utc>> {
+    if let Some(text) = value.as_str() {
+        return DateTime::parse_from_rfc3339(text).ok().map(|d| d.to_utc());
+    }
+    value.as_i64().and_then(DateTime::from_timestamp_millis)
+}
+
+// Only wire identifiers can enter session IDs, request ledgers or model fields.
+pub(crate) fn identifier(value: &str) -> Option<&str> {
+    (!value.is_empty()
+        && value.len() <= 256
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:/@+".contains(&b)))
+    .then_some(value)
+}
+
+pub(crate) fn field_id<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key)?.as_str().and_then(identifier)
+}
+
+pub(crate) fn is_jsonl(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "jsonl")
+}
+
+pub(crate) fn env_path(env: &ParserEnv, key: &str) -> Option<PathBuf> {
+    let value = env.var(key)?.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let path = Path::new(value);
+    if let Ok(tail) = path.strip_prefix("~") {
+        return Some(env.home_dir.as_ref()?.join(tail));
+    }
+    Some(path.to_path_buf())
+}
+
+pub(crate) fn roots(env: &ParserEnv, key: &str, defaults: &[&str], suffix: &str) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for base in env_path(env, key).into_iter().chain(
+        defaults
+            .iter()
+            .filter_map(|base| env.home_dir.as_ref().map(|home| home.join(base))),
+    ) {
+        let path = base.join(suffix);
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+pub(crate) fn upsert(
+    provider: ProviderKind,
+    id: &str,
+    at: DateTime<Utc>,
+    state: Option<ActivityState>,
+) -> SessionUpsert {
+    let mut event = SessionUpsert::new(SourceKind::LogParser, id, provider, at);
+    event.state = state;
+    event.speed = Some(SpeedMeasurement::unmeasured());
+    event
+}
+
+pub(crate) fn counts(value: &Value, keys: [&str; 4]) -> Option<TokenUsage> {
+    let values = keys.map(|key| value[key].as_u64());
+    if values.iter().all(Option::is_none) {
+        return None;
+    }
+    let [
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+    ] = values.map(Option::unwrap_or_default);
+    Some(TokenUsage {
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        ..Default::default()
+    })
+}
+
+#[derive(Default)]
+struct SessionCounts {
+    messages: HashMap<String, TokenUsage>,
+    total: TokenUsage,
+}
+
+/// Delta-format logs can repeat an entire response on forks, rotation, or once per
+/// content block. A provider-wide ledger also survives the reopening of a file.
+#[derive(Clone, Default)]
+pub(crate) struct UsageBook(Arc<Mutex<HashMap<String, SessionCounts>>>);
+
+impl UsageBook {
+    pub(crate) fn record(&self, session: &str, message: &str, usage: TokenUsage) -> TokenUsage {
+        let mut sessions = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let counts = sessions.entry(session.to_owned()).or_default();
+        let previous = counts.messages.entry(message.to_owned()).or_default();
+        counts.total.accumulate(&usage.saturating_delta(previous));
+        previous.merge_cumulative(&usage);
+        counts.total
+    }
+}
+
+pub(crate) fn heartbeat(
+    name: &str,
+    count: u64,
+    healthy: bool,
+    detail: Option<&str>,
+) -> IngestEvent {
+    IngestEvent::CollectorHeartbeat(CollectorHealth {
+        name: name.into(),
+        enabled: true,
+        healthy,
+        last_heartbeat: Some(Utc::now()),
+        detail: detail.map(str::to_owned),
+        events_ingested: count,
+    })
+}

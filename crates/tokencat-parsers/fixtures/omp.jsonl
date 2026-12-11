@@ -1,0 +1,6 @@
+{"type":"session","version":3,"id":"pi-1","timestamp":"2023-05-01T12:00:00Z","cwd":"/private/path","title":"PRIVATE_PROMPT"}
+{"type":"model_change","id":"m0","timestamp":"2023-05-01T12:00:01Z","provider":"anthropic","modelId":"claude-sonnet-4-5"}
+{"type":"message","timestamp":"2023-05-01T12:00:02Z","id":"u1","message":{"role":"user","content":"PRIVATE_PROMPT"}}
+{"type":"message","timestamp":"2023-05-01T12:00:03Z","id":"a1","message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"toolCall","arguments":{"key":"PRIVATE_SECRET"}}],"usage":{"input":10,"output":4,"cacheRead":3,"cacheWrite":2},"duration":240,"stopReason":"toolUse"}}
+{"type":"message","timestamp":"2023-05-01T12:00:04Z","id":"t1","message":{"role":"toolResult","content":[{"type":"text","text":"PRIVATE_TOOL_OUTPUT"}]}}
+{"type":"message","id":"a2","message":{"timestamp":1682942405000,"role":"assistant","model":"claude-sonnet-4-5","duration":500,"ttft":50,"usage":{"input":4,"output":8,"cacheRead":2,"cacheWrite":1,"cost":{"total":0.01}},"stopReason":"stop"}}
