@@ -33,6 +33,7 @@ cargo build -p tokencat-app   # dist/를 포함한 단일 실행 파일 (먼저 
 `?demo=1`을 붙이면 Tauri 안에서도 데모 데이터로 렌더링합니다.
 
 - `?demo=1&theme=dark|light&lang=ko|en`
+- `?demo=1&skin=snow|cheese|tuxedo|calico` (캐릭터 스킨)
 - `?demo=1&view=dashboard` · `?demo=1&view=settings`
 - 데모에서는 고양이를 누르면 기분(작업·대기·오류·유휴·수면)이 순서대로 바뀝니다.
 

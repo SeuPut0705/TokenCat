@@ -15,6 +15,7 @@ import {
 import { createBridge, type Bridge } from "./bridge";
 import { versionLabel } from "./format";
 import { translator, type Translate } from "./i18n";
+import { isCatSkin, storeSkin, storedSkin, type CatSkin } from "./skins";
 import type {
   HubConfig,
   HubSnapshot,
@@ -45,6 +46,9 @@ interface HubContextValue {
   themePreference: ThemePreference;
   theme: ResolvedTheme;
   setTheme(preference: ThemePreference): void;
+  /** The mascot's coat, kept on this computer. */
+  skin: CatSkin;
+  setSkin(skin: CatSkin): void;
   mode: WindowMode;
   tab: DashboardTab;
   /** Switches the window between flyout and dashboard, optionally landing on a tab. */
@@ -83,17 +87,19 @@ function storedTheme(): ThemePreference {
   }
 }
 
-/** Preview overrides for screenshots and browser previews: `?lang=en&theme=light&view=settings`. */
+/** Preview overrides for screenshots and browser previews: `?lang=en&theme=light&view=settings&skin=cheese`. */
 function previewParams() {
   const params = new URLSearchParams(window.location.search);
   const lang = params.get("lang");
   const theme = params.get("theme");
   const view = params.get("view");
+  const skin = params.get("skin");
   return {
     language: lang === "ko" || lang === "en" ? (lang as Language) : null,
     theme: theme === "light" || theme === "dark" ? (theme as ThemePreference) : null,
     mode: view === "dashboard" || view === "settings" ? ("dashboard" as const) : null,
     tab: view === "settings" ? ("settings" as const) : null,
+    skin: isCatSkin(skin) ? skin : null,
   };
 }
 
@@ -122,6 +128,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
   const [themePreference, setThemePreference] = useState<ThemePreference>(
     () => preview.theme ?? storedTheme(),
   );
+  const [skin, setSkinState] = useState<CatSkin>(() => preview.skin ?? storedSkin());
   const [mode, setMode] = useState<WindowMode>(preview.mode ?? "flyout");
   const [tab, setTab] = useState<DashboardTab>(preview.tab ?? "dashboard");
   const [saving, setSaving] = useState(false);
@@ -214,6 +221,11 @@ export function HubProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const setSkin = useCallback((next: CatSkin) => {
+    setSkinState(next);
+    storeSkin(next);
+  }, []);
+
   const openMode = useCallback(
     (next: WindowMode, nextTab?: DashboardTab) => {
       if (nextTab) setTab(nextTab);
@@ -287,6 +299,8 @@ export function HubProvider({ children }: { children: ReactNode }) {
     themePreference,
     theme,
     setTheme,
+    skin,
+    setSkin,
     mode,
     tab,
     openMode,

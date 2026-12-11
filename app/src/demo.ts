@@ -218,8 +218,8 @@ function seedSessions(now: number): DemoSession[] {
 }
 
 const RELEASE_NOTES: Record<Language, string> = {
-  ko: "## TokenCat 2.0\n새 트레이 플라이아웃과 대시보드, 어떤 AI든 잡아내는 OS 연결 감지, GenAI OTLP 수신을 담았어요.",
-  en: "## TokenCat 2.0\nA new tray flyout and dashboard, OS-level detection for any AI, and a GenAI OTLP receiver.",
+  ko: "## TokenCat 2.1\n새 트레이 플라이아웃과 대시보드, 어떤 AI든 잡아내는 OS 연결 감지, GenAI OTLP 수신을 담았어요.",
+  en: "## TokenCat 2.1\nA new tray flyout and dashboard, OS-level detection for any AI, and a GenAI OTLP receiver.",
 };
 
 const isBusy = (state: ActivityState) => state === "working" || state === "thinking";
@@ -423,7 +423,7 @@ export class DemoHub {
         enabled: config.auto_check_updates,
         healthy: true,
         last_heartbeat: new Date(this.lastCheck).toISOString(),
-        detail: config.auto_check_updates ? "update 2.0.0 available" : off,
+        detail: config.auto_check_updates ? "update 2.1.0 available" : off,
         events_ingested: config.auto_check_updates ? 1 : 0,
       },
     ];
@@ -432,9 +432,9 @@ export class DemoHub {
   update(): UpdateInfo {
     return {
       current_version: DEMO_VERSION,
-      latest_version: "2.0.0",
+      latest_version: "2.1.0",
       update_available: true,
-      release_url: "https://github.com/SeuPut0705/TokenCat/releases/tag/v2.0.0",
+      release_url: "https://github.com/SeuPut0705/TokenCat/releases/tag/v2.1.0",
       asset_name: "TokenCat-Windows.zip",
       download_url: null,
       sha256: null,

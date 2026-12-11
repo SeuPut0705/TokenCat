@@ -473,7 +473,7 @@ pre,
   --glow: rgba(110, 235, 180, 0.34);
   --orb: rgba(90, 220, 255, 0.24);
   --mood: #6df0ae;
-  --track-speed: 0.56s;
+  --track-speed: 0.78s;
 }
 
 .stage[data-mood="hyper"] {
@@ -482,7 +482,7 @@ pre,
   --glow: rgba(255, 200, 120, 0.46);
   --orb: rgba(110, 225, 255, 0.3);
   --mood: #ffc27a;
-  --track-speed: 0.2s;
+  --track-speed: 0.24s;
 }
 
 .stage[data-mood="waiting"] {
@@ -580,12 +580,20 @@ pre,
   right: 0;
   top: 16px;
   height: 2px;
-  border-radius: 2px;
-  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.55) 0 12px, transparent 12px 36px);
+  overflow: hidden;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 64%, transparent 98%);
   mask-image: linear-gradient(90deg, transparent, #000 10%, #000 64%, transparent 98%);
   opacity: 0;
   transition: opacity 0.4s var(--ease);
+}
+
+.stage__track::before {
+  content: "";
+  position: absolute;
+  inset: 0 -36px 0 0;
+  border-radius: 2px;
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.55) 0 12px, transparent 12px 36px);
+  will-change: transform;
   animation: track var(--track-speed) linear infinite;
 }
 
@@ -655,7 +663,7 @@ pre,
 
 @keyframes track {
   to {
-    background-position: -36px 0;
+    transform: translateX(-36px);
   }
 }
 
@@ -669,8 +677,10 @@ pre,
 /* The cat                                                                                                */
 /* ------------------------------------------------------------------------------------------------------ */
 
-/* Pieces pivot about points given in the drawing's own units (`transform-origin` set inline). Every resting
-   transform below is also a good still pose, which is what reduced motion shows. */
+/* Motion is continuous and jointed: every piece turns about a joint given in the drawing's own units
+   (`transform-origin` set inline) and only `transform` and `opacity` are ever animated, so frames follow the
+   display's refresh rate. Easing is set per keyframe, and pieces of one limb or of the tail run the same
+   cycle a beat apart. Every resting transform is also a good still pose, which is what reduced motion shows. */
 
 .cat,
 .cat-mark {
@@ -679,41 +689,76 @@ pre,
   overflow: visible;
 }
 
+.cat {
+  --soft: cubic-bezier(0.37, 0, 0.63, 1);
+}
+
+.cat-run,
+.cat-hip,
+.cat-knee,
+.cat-tail,
+.cat-tail-tip,
+.cat-head,
+.cat-token,
+.cat-trail,
+.cat-spark {
+  will-change: transform;
+}
+
 .cat-blink {
   animation: cat-blink 5.2s linear infinite;
 }
 
 .cat-token__glow {
-  animation: cat-glow 2.6s ease-in-out infinite;
+  animation: cat-glow 2.6s var(--soft) infinite;
 }
 
 .cat-breathe {
-  animation: cat-breathe 3.8s ease-in-out infinite;
+  animation: cat-breathe 3.8s var(--soft) infinite;
 }
 
 .cat-head--nod {
-  animation: cat-nod 3.8s ease-in-out infinite;
+  animation: cat-nod 3.8s var(--soft) -0.3s infinite;
+}
+
+/* A tail is two segments on one swing; the tip runs late, which is what makes it a wave. */
+.cat-tail,
+.cat-tail-tip {
+  animation: cat-swing var(--beat) var(--soft) infinite alternate;
+}
+
+.cat-tail-tip {
+  animation-delay: var(--lag);
 }
 
 .cat-tail--curl {
-  animation: cat-sway 4.4s ease-in-out infinite alternate;
+  --beat: 2.2s;
+  --from: -4deg;
+  --to: 6deg;
+}
+
+.cat-tail-tip--curl {
+  --beat: 2.2s;
+  --lag: -1.7s;
+  --from: -12deg;
+  --to: 16deg;
 }
 
 /* Waiting: a slow head tilt, one ear that flicks, and three amber dots. */
 .cat-head--tilt {
-  animation: cat-tilt 3.4s ease-in-out infinite alternate;
+  animation: cat-tilt 3.4s var(--soft) infinite alternate;
 }
 
 .cat-ear--twitch-r {
-  animation: cat-twitch 3.9s ease-in-out infinite;
+  animation: cat-twitch 3.9s var(--soft) infinite;
 }
 
 .cat-wait {
-  animation: cat-hover 2.6s ease-in-out infinite;
+  animation: cat-hover 2.6s var(--soft) infinite;
 }
 
 .cat-wait__dot {
-  animation: cat-dot 1.3s ease-in-out infinite;
+  animation: cat-dot 1.3s var(--soft) infinite;
 }
 
 .cat-wait__dot:nth-of-type(3) {
@@ -738,27 +783,36 @@ pre,
 }
 
 .cat-tail--bristle {
-  animation: cat-shiver 0.16s linear infinite alternate;
+  --beat: 0.11s;
+  --from: -2.5deg;
+  --to: 2.5deg;
+}
+
+.cat-tail-tip--bristle {
+  --beat: 0.11s;
+  --lag: -0.04s;
+  --from: -4deg;
+  --to: 4deg;
 }
 
 .cat-alarm {
-  animation: cat-alarm 0.9s ease-in-out infinite;
+  animation: cat-alarm 0.9s var(--soft) infinite;
 }
 
 /* Sleeping: slow breaths and drifting z's. */
 .cat-slumber {
-  animation: cat-slumber 4.6s ease-in-out infinite;
+  animation: cat-slumber 4.6s var(--soft) infinite;
 }
 
 .cat-head--doze {
-  animation: cat-doze 4.6s ease-in-out infinite;
+  animation: cat-doze 4.6s var(--soft) -0.35s infinite;
 }
 
 .cat-z {
   transform-box: fill-box;
   transform-origin: center;
   opacity: 0.9;
-  animation: cat-z 4.5s ease-in-out infinite;
+  animation: cat-z 4.5s var(--soft) infinite;
 }
 
 .cat-z--2 {
@@ -769,39 +823,54 @@ pre,
   animation-delay: 2.2s;
 }
 
-/* Working: a trot. Diagonal legs move together. */
-.cat-leg--trot-near-front,
-.cat-leg--trot-far-hind {
-  transform: rotate(-20deg);
-  animation: cat-step 0.28s ease-in-out infinite alternate;
+/* Working: a trot, 0.6 s a stride. A leg sweeps back straight while it carries weight, then folds at the knee
+   and swings forward; diagonal legs share a phase (set inline), half a stride from the other pair. */
+.cat-hip {
+  transform: rotate(var(--rest, 0deg));
 }
 
-.cat-leg--trot-far-front,
-.cat-leg--trot-near-hind {
-  transform: rotate(20deg);
-  animation: cat-step 0.28s ease-in-out -0.28s infinite alternate;
+.cat-hip--trot-front,
+.cat-hip--trot-hind {
+  animation: cat-trot-hip 0.6s infinite;
+}
+
+.cat-knee--trot-front,
+.cat-knee--trot-hind {
+  animation: cat-trot-knee 0.6s infinite;
 }
 
 .cat-run--trot {
-  animation: cat-bob 0.28s ease-in-out infinite alternate;
+  animation: cat-trot-body 0.6s var(--soft) infinite;
+}
+
+.cat-shadow--trot {
+  animation: cat-trot-shadow 0.3s var(--soft) infinite alternate;
 }
 
 .cat-head--bob {
-  animation: cat-head-bob 0.56s ease-in-out infinite alternate;
+  animation: cat-head-bob 0.6s var(--soft) -0.07s infinite;
 }
 
 .cat-tail--wag {
-  animation: cat-wag 0.84s ease-in-out infinite alternate;
+  --beat: 0.6s;
+  --from: -8deg;
+  --to: 8deg;
 }
 
-.cat[data-mood="working"] .cat-token,
-.cat[data-mood="hyper"] .cat-token {
-  animation: cat-jingle 0.56s ease-in-out infinite alternate;
+.cat-tail-tip--wag {
+  --beat: 0.6s;
+  --lag: -0.42s;
+  --from: -15deg;
+  --to: 15deg;
+}
+
+.cat[data-mood="working"] .cat-token {
+  animation: cat-jingle 0.3s var(--soft) -0.09s infinite alternate;
 }
 
 .cat-mote {
   opacity: 0.7;
-  animation: cat-mote 2.6s ease-in-out infinite;
+  animation: cat-mote 2.6s var(--soft) infinite;
 }
 
 .cat-mote--2 {
@@ -812,72 +881,96 @@ pre,
   animation-delay: 1.7s;
 }
 
-/* Hyper: a gallop. Forelegs reach while the hind legs kick out, then all four gather under the body. */
-.cat-leg--gallop-near-front,
-.cat-leg--gallop-far-front {
-  transform: rotate(-54deg);
-  animation: cat-gallop-front 0.4s ease-in-out infinite;
+/* Hyper: a gallop, 0.46 s a stride. In flight the forelegs reach and the hind legs trail; the forelegs land
+   and sweep back, the hind legs fold and swing under the body, land and launch the next flight. */
+.cat-hip--gallop-front {
+  animation: cat-gallop-front-hip 0.46s infinite;
 }
 
-.cat-leg--gallop-near-hind,
-.cat-leg--gallop-far-hind {
-  transform: rotate(52deg);
-  animation: cat-gallop-hind 0.4s ease-in-out infinite;
+.cat-knee--gallop-front {
+  animation: cat-gallop-front-knee 0.46s infinite;
 }
 
-.cat-leg--gallop-far-front,
-.cat-leg--gallop-far-hind {
-  animation-delay: -0.05s;
+.cat-hip--gallop-hind {
+  animation: cat-gallop-hind-hip 0.46s infinite;
+}
+
+.cat-knee--gallop-hind {
+  animation: cat-gallop-hind-knee 0.46s infinite;
 }
 
 .cat-run--gallop {
-  transform: translateY(-3px) rotate(-3deg);
-  animation: cat-gallop 0.4s ease-in-out infinite;
+  transform: translateY(-3px) rotate(-2.5deg);
+  animation: cat-gallop-body 0.46s infinite;
 }
 
 .cat-shadow--gallop {
-  animation: cat-shadow 0.4s ease-in-out infinite;
+  animation: cat-gallop-shadow 0.46s var(--soft) infinite;
+}
+
+.cat-head--surge {
+  animation: cat-surge 0.46s var(--soft) -0.06s infinite;
 }
 
 .cat-tail--stream {
-  animation: cat-stream 0.2s ease-in-out infinite alternate;
+  --beat: 0.23s;
+  --from: -4deg;
+  --to: 6deg;
 }
 
+.cat-tail-tip--stream {
+  --beat: 0.23s;
+  --lag: -0.14s;
+  --from: -13deg;
+  --to: 11deg;
+}
+
+/* Ears laid back, fluttering in the wind a beat apart. */
 .cat-ear--back-l {
+  --from: -23deg;
+  --to: -30deg;
   transform: rotate(-26deg);
+  animation: cat-swing 0.115s var(--soft) infinite alternate;
 }
 
 .cat-ear--back-r {
+  --from: -31deg;
+  --to: -39deg;
   transform: rotate(-34deg);
+  animation: cat-swing 0.115s var(--soft) -0.05s infinite alternate;
+}
+
+.cat[data-mood="hyper"] .cat-token {
+  animation: cat-jingle 0.23s var(--soft) -0.07s infinite alternate;
 }
 
 .cat-glint {
-  animation: cat-glint 0.8s ease-in-out infinite alternate;
+  animation: cat-glint 0.8s var(--soft) infinite alternate;
 }
 
 .cat-trail {
   opacity: 0.85;
-  animation: cat-trail 0.52s linear infinite;
+  animation: cat-trail 0.54s cubic-bezier(0.3, 0, 0.8, 1) infinite;
 }
 
 .cat-trail--2 {
-  animation-delay: 0.17s;
+  animation-delay: -0.18s;
 }
 
 .cat-trail--3 {
-  animation-delay: 0.34s;
+  animation-delay: -0.36s;
 }
 
 .cat-spark {
-  animation: cat-spark 0.9s linear infinite;
+  animation: cat-spark 0.9s cubic-bezier(0.3, 0, 0.8, 1) infinite;
 }
 
 .cat-spark--2 {
-  animation-delay: 0.3s;
+  animation-delay: -0.3s;
 }
 
 .cat-spark--3 {
-  animation-delay: 0.6s;
+  animation-delay: -0.6s;
 }
 
 @keyframes cat-blink {
@@ -909,12 +1002,12 @@ pre,
   }
 }
 
-@keyframes cat-sway {
+@keyframes cat-swing {
   from {
-    transform: rotate(-5deg);
+    transform: rotate(var(--from));
   }
   to {
-    transform: rotate(7deg);
+    transform: rotate(var(--to));
   }
 }
 
@@ -977,15 +1070,6 @@ pre,
   }
 }
 
-@keyframes cat-shiver {
-  from {
-    transform: rotate(-3deg);
-  }
-  to {
-    transform: rotate(3deg);
-  }
-}
-
 @keyframes cat-alarm {
   50% {
     transform: scale(1.12);
@@ -1020,45 +1104,70 @@ pre,
   }
 }
 
-@keyframes cat-step {
-  from {
-    transform: rotate(-27deg);
+/* Stance is linear (the ground moves at a constant speed under the paw); the swing eases out and back in. */
+@keyframes cat-trot-hip {
+  0%,
+  100% {
+    transform: rotate(-24deg);
+    animation-timing-function: linear;
   }
-  to {
-    transform: rotate(27deg);
+  50% {
+    transform: rotate(24deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.35, 1);
   }
 }
 
-@keyframes cat-bob {
+@keyframes cat-trot-knee {
+  0%,
+  46%,
+  100% {
+    transform: rotate(0deg);
+    animation-timing-function: cubic-bezier(0.3, 0, 0.5, 1);
+  }
+  71% {
+    transform: rotate(48deg);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.6, 1);
+  }
+}
+
+@keyframes cat-trot-body {
+  0%,
+  50%,
+  100% {
+    transform: translateY(0.7px);
+  }
+  25% {
+    transform: translateY(-1.5px) rotate(-0.7deg);
+  }
+  75% {
+    transform: translateY(-1.5px) rotate(0.7deg);
+  }
+}
+
+@keyframes cat-trot-shadow {
   to {
-    transform: translateY(-1.7px);
+    transform: scaleX(0.94);
   }
 }
 
 @keyframes cat-head-bob {
-  from {
-    transform: rotate(-1.5deg);
+  0%,
+  50%,
+  100% {
+    transform: translateY(0.5px) rotate(1.4deg);
   }
-  to {
-    transform: rotate(2.5deg);
-  }
-}
-
-@keyframes cat-wag {
-  from {
-    transform: rotate(-9deg);
-  }
-  to {
-    transform: rotate(9deg);
+  25%,
+  75% {
+    transform: translateY(-0.5px) rotate(-1.6deg);
   }
 }
 
 @keyframes cat-jingle {
   from {
-    transform: rotate(-12deg);
+    transform: rotate(-13deg);
   }
   to {
-    transform: rotate(12deg);
+    transform: rotate(13deg);
   }
 }
 
@@ -1076,54 +1185,110 @@ pre,
   }
 }
 
-@keyframes cat-gallop-front {
+@keyframes cat-gallop-front-hip {
   0%,
   100% {
     transform: rotate(-58deg);
+    animation-timing-function: cubic-bezier(0.3, 0, 0.7, 0.6);
   }
-  50% {
-    transform: rotate(38deg);
+  20% {
+    transform: rotate(-38deg);
+    animation-timing-function: linear;
+  }
+  48% {
+    transform: rotate(36deg);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1);
   }
 }
 
-@keyframes cat-gallop-hind {
+@keyframes cat-gallop-front-knee {
+  0%,
+  100% {
+    transform: rotate(10deg);
+    animation-timing-function: cubic-bezier(0.3, 0, 0.6, 1);
+  }
+  20%,
+  46% {
+    transform: rotate(0deg);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1);
+  }
+  72% {
+    transform: rotate(82deg);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.5, 1);
+  }
+}
+
+@keyframes cat-gallop-hind-hip {
   0%,
   100% {
     transform: rotate(56deg);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.5, 1);
   }
   50% {
-    transform: rotate(-40deg);
+    transform: rotate(-46deg);
+    animation-timing-function: linear;
+  }
+  82% {
+    transform: rotate(34deg);
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.5, 1);
   }
 }
 
-@keyframes cat-gallop {
+@keyframes cat-gallop-hind-knee {
   0%,
+  50%,
   100% {
-    transform: translateY(-3.5px) rotate(-3deg);
+    transform: rotate(0deg);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1);
   }
-  50% {
-    transform: translateY(1px) rotate(2.5deg);
+  26% {
+    transform: rotate(64deg);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1);
+  }
+  82% {
+    transform: rotate(-6deg);
   }
 }
 
-@keyframes cat-shadow {
+@keyframes cat-gallop-body {
   0%,
   100% {
-    transform: scaleX(0.8);
-    opacity: 0.2;
+    transform: translateY(-4px) rotate(-2.5deg);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.7, 0.7);
   }
-  50% {
+  26% {
+    transform: translateY(-0.4px) rotate(2.6deg);
+    animation-timing-function: cubic-bezier(0.3, 0.3, 0.6, 1);
+  }
+  52% {
+    transform: translateY(1.2px) rotate(0.4deg);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.7, 0.7);
+  }
+  80% {
+    transform: translateY(-2.2px) rotate(-4deg);
+    animation-timing-function: cubic-bezier(0.3, 0.3, 0.6, 1);
+  }
+}
+
+@keyframes cat-gallop-shadow {
+  0%,
+  100% {
+    transform: scaleX(0.78);
+    opacity: 0.18;
+  }
+  52% {
     transform: scaleX(1);
-    opacity: 0.34;
+    opacity: 0.36;
   }
 }
 
-@keyframes cat-stream {
-  from {
-    transform: rotate(-5deg);
+@keyframes cat-surge {
+  0%,
+  100% {
+    transform: rotate(2deg);
   }
-  to {
-    transform: rotate(7deg);
+  50% {
+    transform: rotate(-2.4deg);
   }
 }
 
@@ -1789,29 +1954,33 @@ pre,
   background: var(--panel);
 }
 
-.pills {
+/* Detection in one line (flyout footer, dashboard aside). */
+.auto {
+  --c: var(--s-working);
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 8px;
   flex: 1;
   min-width: 0;
+  padding-left: 4px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--text-2);
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.pill {
-  --c: var(--s-working);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+.auto[data-status="bad"] {
+  color: var(--s-error);
+}
+
+.auto[data-status="ok"] .pill__dot {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 22%, transparent);
+}
+
+.dashboard__aside .auto {
   flex: none;
-  height: 22px;
-  padding: 0 7px 0 6px;
-  border-radius: 999px;
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--text-2);
-  background: var(--panel-2);
-  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .pill__dot {
@@ -1833,15 +2002,6 @@ pre,
 [data-status="off"] .pill__dot,
 [data-status="off"] > .pill__dot {
   box-shadow: inset 0 0 0 1.5px var(--text-3);
-}
-
-.pill[data-status="off"] {
-  color: var(--text-3);
-}
-
-.pill[data-status="bad"] {
-  color: var(--s-error);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--s-error) 40%, transparent);
 }
 
 /* ------------------------------------------------------------------------------------------------------ */
@@ -1936,13 +2096,6 @@ pre,
   gap: 14px;
   min-width: 0;
   min-height: 0;
-}
-
-.dashboard__row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  gap: 14px;
-  flex: none;
 }
 
 .card {
@@ -2293,181 +2446,13 @@ pre,
   grid-column: 1 / -1;
 }
 
-/* Connect any AI */
-
-.connect__hub {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  padding: 3px 3px 3px 10px;
-  border-radius: 8px;
-  background: var(--code-bg);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-
-.connect__hub code {
-  font-size: 11.5px;
-  font-weight: 600;
-  user-select: text;
-}
-
-.copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-2);
-  background: var(--panel-2);
-  box-shadow: inset 0 0 0 1px var(--line);
-  transition:
-    color 0.15s var(--ease),
-    background-color 0.15s var(--ease);
-}
-
-.copy:hover {
-  color: var(--text);
-  background: var(--panel-3);
-}
-
-.copy[data-copied] {
-  color: var(--s-working);
-}
-
-.snippet {
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--radius-m);
-  background: var(--code-bg);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-
-.snippet__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 6px 0 11px;
-}
-
-.snippet pre {
-  padding: 6px 11px 9px;
-  overflow-x: auto;
-  font-size: 10.5px;
-  line-height: 1.55;
-  color: var(--text-2);
-  user-select: text;
-  cursor: text;
-  scrollbar-width: none;
-}
-
-.snippet__note {
-  padding: 0 11px 8px;
-  font-size: 11px;
-  color: var(--text-3);
-}
-
-.snippet[data-off] pre {
-  opacity: 0.45;
-}
-
-.snippet[data-off] .snippet__note {
-  color: var(--s-waiting);
-}
-
-/* Collector diagnostics */
-
-.collectors__list {
-  display: flex;
-  flex-direction: column;
-}
-
-.collector {
-  --c: var(--s-working);
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 11px;
-  padding: 8px 2px;
-}
-
-.collector + .collector {
-  border-top: 1px solid var(--line);
-}
-
-.collector > .pill__dot {
-  width: 8px;
-  height: 8px;
-}
-
-.collector[data-status="ok"] > .pill__dot {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--s-working) 18%, transparent);
-}
-
-.collector__top {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.collector__name {
-  font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.collector__status {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--c);
-}
-
-.collector[data-status="off"] .collector__status {
-  color: var(--text-3);
-}
-
-.collector[data-status="off"] .collector__name {
-  color: var(--text-3);
-}
-
-.collector__detail {
-  font-size: 11.5px;
-  color: var(--text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.collector__facts {
-  display: grid;
-  grid-template-columns: 68px 52px;
-  gap: 10px;
-  text-align: right;
-}
-
-.collector__facts dt {
-  font-size: 10px;
-  color: var(--text-3);
-}
-
-.collector__facts dd {
-  font-size: 11.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 /* ------------------------------------------------------------------------------------------------------ */
 /* Settings                                                                                               */
 /* ------------------------------------------------------------------------------------------------------ */
 
 .settings {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
   gap: 14px;
   align-items: start;
   min-height: 0;
@@ -2504,12 +2489,6 @@ pre,
   border-top: 1px solid var(--line);
 }
 
-.field[data-stacked] {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-}
-
 .field__text {
   display: flex;
   flex-direction: column;
@@ -2530,12 +2509,6 @@ pre,
 
 .field__control {
   flex: none;
-}
-
-.field__error {
-  margin-top: 6px;
-  font-size: 11.5px;
-  color: var(--s-error);
 }
 
 .toggle {
@@ -2576,40 +2549,103 @@ pre,
   opacity: 0.6;
 }
 
-.inline-form {
-  display: flex;
-  gap: 8px;
-}
-
-.input {
-  flex: 1;
-  min-width: 0;
-  height: 30px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  font-family: var(--mono);
+.settings__note {
+  padding: 0 4px;
   font-size: 12px;
-  background: var(--code-bg);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-  user-select: text;
-  cursor: text;
+  color: var(--text-3);
+  text-wrap: pretty;
 }
 
-.input[aria-invalid="true"] {
-  box-shadow: inset 0 0 0 1px var(--s-error);
+/* Character cards: each coat on a small stage of its own. */
+.skins {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 6px 0 8px;
 }
 
-.path {
-  display: block;
-  padding: 7px 10px;
-  border-radius: 8px;
-  font-size: 11px;
-  color: var(--text-2);
-  background: var(--code-bg);
+.skin {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding-bottom: 11px;
+  overflow: hidden;
+  border-radius: var(--radius-m);
+  background: var(--panel-2);
   box-shadow: inset 0 0 0 1px var(--line);
-  overflow-wrap: anywhere;
-  user-select: text;
+  cursor: pointer;
+  transition: box-shadow 0.15s var(--ease);
+}
+
+.skin:hover {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+/* The ring sits above the card's stage, which would otherwise cover an inset shadow. */
+.skin[aria-checked="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px var(--primary);
+  pointer-events: none;
+}
+
+.skin[aria-checked="true"]::after {
+  content: "";
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.8 10.4l2.8 2.8 5.6-6'/%3E%3C/svg%3E")
+      center / 20px no-repeat,
+    #4b57dc;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+
+.skin__stage {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  height: 108px;
+  margin-bottom: 9px;
+  background:
+    radial-gradient(130px 76px at 50% 78%, rgba(170, 180, 255, 0.42), transparent 72%),
+    linear-gradient(155deg, #434ca6, #272c6e);
+}
+
+.skin__stage::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 20px;
+  background: linear-gradient(rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.02));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.skin__stage .cat {
+  position: relative;
+}
+
+.skin__name {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.skin__hint {
+  font-size: 11.5px;
+  color: var(--text-3);
 }
 
 .settings .update {

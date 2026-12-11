@@ -1,12 +1,12 @@
-// Pieces both the flyout and the dashboard use: hero telemetry, the update banner, the hub-down notice and
-// small controls.
+// Pieces both the flyout and the dashboard use: hero telemetry, the update banner, the hub-down notice, the
+// one-line detection status and small controls.
 
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { DASH, formatCost, formatTokens, formatTps, releaseSummary, versionLabel } from "../format";
 import { useHub } from "../hub";
-import type { HubSnapshot, HubStatus, UpdateInfo } from "../types";
-import { AlertIcon, ArrowUpIcon, CheckIcon, CopyIcon } from "./Icons";
+import type { CollectorHealth, HubSnapshot, HubStatus, UpdateInfo } from "../types";
+import { AlertIcon, ArrowUpIcon } from "./Icons";
 
 /** The four hero numbers. Speed and cost show a dash when the hub has no real value for them. */
 export function Stats({ snapshot }: { snapshot: HubSnapshot }) {
@@ -103,31 +103,28 @@ export function HubDown({ status }: { status: HubStatus | null }) {
   );
 }
 
-export function CopyButton({ text, label }: { text: string; label?: string }) {
-  const { t, notify } = useHub();
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1600);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-  const copy = () => {
-    navigator.clipboard.writeText(text).then(
-      () => setCopied(true),
-      () => notify(t("connect.copyFailed"), "bad"),
-    );
-  };
+export function collectorStatus(collector: CollectorHealth): "off" | "ok" | "bad" {
+  if (!collector.enabled) return "off";
+  return collector.healthy ? "ok" : "bad";
+}
+
+/**
+ * Detection in one line. Everything is collected automatically, so all a person needs to know is whether it
+ * is running; the collectors behind it are named only in the tooltip.
+ */
+export function AutoStatus({ collectors }: { collectors: CollectorHealth[] }) {
+  const { t } = useHub();
+  const running = collectors.filter((collector) => collectorStatus(collector) !== "off");
+  const failing = running.filter((collector) => collectorStatus(collector) === "bad");
+  const status = running.length === 0 ? "off" : failing.length > 0 ? "bad" : "ok";
+  const text =
+    status === "off" ? t("auto.starting") : status === "bad" ? t("auto.bad") : t("auto.ok");
+  const names = (failing.length > 0 ? failing : running).map((collector) => collector.name).join(" · ");
   return (
-    <button
-      type="button"
-      className="copy"
-      data-copied={copied || undefined}
-      onClick={copy}
-      aria-label={label ? `${t("connect.copy")}: ${label}` : t("connect.copy")}
-    >
-      {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-      {copied ? t("connect.copied") : t("connect.copy")}
-    </button>
+    <p className="auto" data-status={status} title={names || undefined}>
+      <span className="pill__dot" aria-hidden="true" />
+      {text}
+    </p>
   );
 }
 
