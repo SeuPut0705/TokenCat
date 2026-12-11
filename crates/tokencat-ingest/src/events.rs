@@ -25,6 +25,8 @@ use crate::provider::parse_provider_name;
 pub const MAX_EVENTS_PER_REQUEST: usize = 1000;
 /// Maximum length of a pushed session id.
 pub const MAX_SESSION_ID_CHARS: usize = 256;
+const MAX_MODEL_CHARS: usize = 128;
+const MAX_PROCESS_NAME_CHARS: usize = 128;
 const MAX_WORKSPACE_CHARS: usize = 512;
 
 /// Result of normalizing one `/v1/events` request.
@@ -161,15 +163,31 @@ fn normalize_native(
             serde_json::to_value(now).map_err(|e| e.to_string())?,
         );
     }
-    let event: IngestEvent =
+    let mut event: IngestEvent =
         serde_json::from_value(Value::Object(std::mem::take(map))).map_err(|e| serde_reason(&e))?;
-    let session_id = match &event {
-        IngestEvent::SessionUpsert(u) => &u.session_id,
-        IngestEvent::UsageDelta(d) => &d.session_id,
-        IngestEvent::SessionEnded(e) => &e.session_id,
+    let session_id = match &mut event {
+        IngestEvent::SessionUpsert(u) => {
+            check_cost(u.usage.and_then(|usage| usage.cost_usd))?;
+            u.model = non_empty(u.model.take(), MAX_MODEL_CHARS);
+            u.workspace = non_empty(u.workspace.take(), MAX_WORKSPACE_CHARS);
+            if let Some(process) = &mut u.process {
+                process.name = bounded_text(&process.name, MAX_PROCESS_NAME_CHARS);
+            }
+            if let ProviderKind::Custom(name) = &u.provider {
+                u.provider = parse_provider_name(name);
+            }
+            &mut u.session_id
+        }
+        IngestEvent::UsageDelta(d) => {
+            check_cost(d.delta.cost_usd)?;
+            d.model = non_empty(d.model.take(), MAX_MODEL_CHARS);
+            &mut d.session_id
+        }
+        IngestEvent::SessionEnded(e) => &mut e.session_id,
         _ => return Err("unsupported event type".to_owned()),
     };
     check_session_id(session_id)?;
+    *session_id = session_id.trim().to_owned();
     Ok(event)
 }
 
@@ -233,8 +251,19 @@ fn parse_provider_value(value: Option<Value>) -> Result<ProviderKind, String> {
 
 fn non_empty(value: Option<String>, max_chars: usize) -> Option<String> {
     value
-        .map(|v| v.trim().chars().take(max_chars).collect::<String>())
+        .map(|v| bounded_text(&v, max_chars))
         .filter(|v| !v.is_empty())
+}
+
+fn bounded_text(value: &str, max_chars: usize) -> String {
+    value.trim().chars().take(max_chars).collect()
+}
+
+fn check_cost(cost: Option<f64>) -> Result<(), String> {
+    if cost.is_some_and(|value| !value.is_finite() || value < 0.0) {
+        return Err("`cost_usd` must be a finite, non-negative number".to_owned());
+    }
+    Ok(())
 }
 
 /// Converts a flat event into a [`SessionUpsert`] (plus a [`UsageDelta`] in delta mode).
@@ -248,11 +277,7 @@ pub fn flat_to_events(flat: FlatEvent, now: DateTime<Utc>) -> Result<Vec<IngestE
             "`state` must be working, thinking, waiting, idle, done or error".to_owned()
         })?),
     };
-    if let Some(cost) = flat.cost_usd
-        && (!cost.is_finite() || cost < 0.0)
-    {
-        return Err("`cost_usd` must be a finite, non-negative number".to_owned());
-    }
+    check_cost(flat.cost_usd)?;
     let has_usage = flat.input_tokens.is_some()
         || flat.output_tokens.is_some()
         || flat.cache_read_tokens.is_some()
@@ -281,7 +306,7 @@ pub fn flat_to_events(flat: FlatEvent, now: DateTime<Utc>) -> Result<Vec<IngestE
         _ => None,
     };
 
-    let model = non_empty(flat.model, 128);
+    let model = non_empty(flat.model, MAX_MODEL_CHARS);
     let observed_at = flat.observed_at.unwrap_or(now);
     let mut upsert = SessionUpsert::new(
         SourceKind::LocalEventPush,
@@ -298,7 +323,7 @@ pub fn flat_to_events(flat: FlatEvent, now: DateTime<Utc>) -> Result<Vec<IngestE
     if flat.pid.is_some() || flat.process_name.is_some() {
         upsert.process = Some(ProcessInfo {
             pid: flat.pid,
-            name: non_empty(flat.process_name, 128).unwrap_or_default(),
+            name: non_empty(flat.process_name, MAX_PROCESS_NAME_CHARS).unwrap_or_default(),
             exe_path: None,
             host_env: Default::default(),
         });
@@ -350,6 +375,52 @@ mod tests {
         };
         assert_eq!(u.source, SourceKind::LocalEventPush);
         assert_eq!(u.observed_at, now());
+    }
+
+    #[test]
+    fn native_and_flat_events_share_string_bounds() {
+        let long = "界".repeat(520);
+        let provider = json!({"custom": long});
+        let native = json!({"type": "session_upsert", "session_id": " a ", "model": long,
+            "workspace": long, "provider": provider, "process": {"name": long}});
+        let flat = json!({"session_id": " a ", "model": long, "workspace": long,
+            "provider": provider, "process_name": long});
+        let events = normalize_item(native, now()).unwrap();
+        assert_eq!(events, normalize_item(flat, now()).unwrap());
+        let IngestEvent::SessionUpsert(u) = &events[0] else {
+            panic!("expected upsert")
+        };
+        assert_eq!(u.model.as_ref().unwrap().chars().count(), 128);
+        assert_eq!(u.workspace.as_ref().unwrap().chars().count(), 512);
+        assert_eq!(u.process.as_ref().unwrap().name.chars().count(), 128);
+        assert_eq!(u.provider, ProviderKind::Custom("界".repeat(48)));
+
+        let events = normalize_item(
+            json!({"type": "usage_delta", "session_id": "a",
+            "delta": {}, "model": long}),
+            now(),
+        )
+        .unwrap();
+        let IngestEvent::UsageDelta(d) = &events[0] else {
+            panic!("expected delta")
+        };
+        assert_eq!(d.model, u.model);
+    }
+
+    #[test]
+    fn costs_must_be_finite_and_non_negative_in_both_native_usage_shapes() {
+        for cost in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.1] {
+            assert!(check_cost(Some(cost)).is_err());
+        }
+        for cost in [-0.1, 0.0, 1.5] {
+            let usage = json!({"cost_usd": cost});
+            for event in [
+                json!({"type": "usage_delta", "session_id": "a", "delta": usage}),
+                json!({"type": "session_upsert", "session_id": "a", "provider": "codex", "usage": usage}),
+            ] {
+                assert_eq!(normalize_item(event, now()).is_ok(), cost >= 0.0);
+            }
+        }
     }
 
     #[test]

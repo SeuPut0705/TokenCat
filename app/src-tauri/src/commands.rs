@@ -114,9 +114,7 @@ pub async fn save_config(
 
 #[tauri::command]
 pub async fn check_update_now(state: State<'_, AppState>) -> Result<UpdateInfo, String> {
-    let runtime = state.runtime.lock().await;
-    let handle = runtime.as_ref().ok_or(HUB_NOT_RUNNING)?;
-    handle.check_update_now().await.map_err(|e| e.to_string())
+    update::check_update(&state, false).await
 }
 
 /// Downloads the published update, stages it, starts the swap and exits so the swap can replace this app.

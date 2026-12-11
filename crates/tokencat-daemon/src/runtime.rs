@@ -508,18 +508,23 @@ impl RuntimeHandle {
 
     /// Checks for an update right away (regardless of `auto_check_updates`) and publishes the result in the
     /// hub ([`HubSnapshot::update`]).
-    pub async fn check_update_now(&self) -> Result<UpdateInfo, DaemonError> {
-        let client = self
-            .update_client
-            .as_ref()
-            .ok_or(DaemonError::UpdatesUnavailable)?;
-        let info = tokio::select! {
-            () = self.shutdown.cancelled() => return Err(DaemonError::ShutDown),
-            checked = client.check(APP_VERSION) => checked?,
-        };
-        self.hub
-            .ingest(IngestEvent::UpdateStatusChanged(info.clone()));
-        Ok(info)
+    /// The future owns its handles so callers can release the runtime lock before awaiting HTTP.
+    pub fn check_update_now(
+        &self,
+    ) -> impl Future<Output = Result<UpdateInfo, DaemonError>> + Send + use<> {
+        let client = self.update_client.clone();
+        let shutdown = self.shutdown.clone();
+        let hub = self.hub.clone();
+        async move {
+            let client = client.ok_or(DaemonError::UpdatesUnavailable)?;
+            let info = tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return Err(DaemonError::ShutDown),
+                checked = client.check(APP_VERSION) => checked?,
+            };
+            hub.ingest(IngestEvent::UpdateStatusChanged(info.clone()));
+            Ok(info)
+        }
     }
 
     /// Stops every collector and waits (up to the shutdown timeout) for them and for the event channel to
@@ -544,12 +549,14 @@ impl RuntimeHandle {
         }
         let mut consumer = tasks.consumer;
         // Every sender is gone now, so the consumer finishes once the channel is empty.
-        report.drained = tokio::time::timeout_at(
-            deadline.max(tokio::time::Instant::now() + Duration::from_secs(1)),
-            &mut consumer,
-        )
-        .await
-        .is_ok();
+        report.drained = matches!(
+            tokio::time::timeout_at(
+                deadline.max(tokio::time::Instant::now() + Duration::from_secs(1)),
+                &mut consumer,
+            )
+            .await,
+            Ok(Ok(()))
+        );
         if !report.drained {
             consumer.abort();
         }
@@ -670,6 +677,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn consumer_panic_is_reported_as_an_unclean_shutdown() {
+        let mut handle = CentralRuntime::start(options()).await.unwrap();
+        let tasks = handle.tasks.as_mut().unwrap();
+        let finished = std::mem::replace(
+            &mut tasks.consumer,
+            tokio::spawn(async { panic!("consumer failed") }),
+        );
+        finished.await.unwrap();
+        let report = handle.shutdown().await;
+        assert!(!report.drained);
+        assert!(!report.is_clean());
+    }
+
+    #[tokio::test]
     async fn config_disabled_collectors_are_reported_not_run() {
         struct Fixed;
         #[async_trait]
@@ -724,7 +745,10 @@ mod tests {
         assert_eq!(info.latest_version.as_deref(), Some("9.9.9"));
         assert_eq!(handle.snapshot().update, Some(info));
         assert!(handle.ingest_addr().is_none());
+        // A queued check does not borrow the runtime or prevent shutdown. Its result belongs to this hub.
+        let next_check = handle.check_update_now();
         assert!(handle.shutdown().await.is_clean());
+        assert!(matches!(next_check.await, Err(DaemonError::ShutDown)));
     }
 
     #[tokio::test]

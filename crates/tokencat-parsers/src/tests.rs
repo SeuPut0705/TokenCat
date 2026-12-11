@@ -40,7 +40,7 @@ fn parse(parser: &dyn AgentParser, path: &str, fixture: &str) -> Vec<SessionUpse
             let IngestEvent::SessionUpsert(event) = e else {
                 panic!("expected session upsert")
             };
-            assert_eq!(event.speed, Some(SpeedMeasurement::unmeasured()));
+            assert_eq!(event.speed, None);
             assert_eq!(event.source, SourceKind::LogParser);
             assert_eq!(event.provider, parser.provider());
             event
@@ -156,6 +156,21 @@ fn agy_reads_only_primary_transcript_and_reports_activity_without_usage() {
             })
         );
     }
+}
+
+#[test]
+fn log_upsert_preserves_measured_otlp_speed() {
+    let hub = CentralHub::new(HubConfig::default());
+    let mut otlp = SessionUpsert::new(SourceKind::Otlp, "codex-1", ProviderKind::Codex, at(0));
+    let speed = SpeedMeasurement::measured(42.5, Some(2000)).unwrap();
+    otlp.speed = Some(speed);
+    hub.ingest(IngestEvent::SessionUpsert(otlp));
+    for log in parse(&CodexParser, "rollout-1.jsonl", CODEX) {
+        hub.ingest(IngestEvent::SessionUpsert(log));
+    }
+    let session = hub.session("codex-1").unwrap();
+    assert_eq!(session.usage.unwrap().output_tokens, 25);
+    assert_eq!(session.speed, speed);
 }
 
 #[test]
@@ -277,7 +292,7 @@ async fn momo_uses_only_timestamped_sessions_from_cli_and_noops_when_missing() {
                 assert_eq!(event.state, Some(state));
                 assert_eq!(event.observed_at, at(seconds));
                 assert_eq!(event.usage, None);
-                assert_eq!(event.speed, Some(SpeedMeasurement::unmeasured()));
+                assert_eq!(event.speed, None);
                 assert!(!serde_json::to_string(&event).unwrap().contains("PRIVATE"));
             }
         }

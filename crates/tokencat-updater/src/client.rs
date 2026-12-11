@@ -21,6 +21,7 @@ use crate::version::Version;
 
 /// Largest release JSON accepted.
 const MAX_RELEASE_JSON: u64 = 4 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Settings of a [`GithubUpdateClient`].
 #[derive(Debug, Clone)]
@@ -91,6 +92,7 @@ impl GithubUpdateClient {
 
     fn agent(&self, timeout: Duration) -> Agent {
         Agent::config_builder()
+            .https_only(is_https(&self.config.api_base))
             .timeout_global(Some(timeout))
             .http_status_as_error(false)
             .user_agent(self.user_agent.as_str())
@@ -173,10 +175,24 @@ impl GithubUpdateClient {
         info: &UpdateInfo,
         dest_dir: &Path,
     ) -> Result<PathBuf, UpdateError> {
+        self.download_with_limit(info, dest_dir, MAX_DOWNLOAD_BYTES)
+    }
+
+    fn download_with_limit(
+        &self,
+        info: &UpdateInfo,
+        dest_dir: &Path,
+        max_bytes: u64,
+    ) -> Result<PathBuf, UpdateError> {
         let (Some(name), Some(url)) = (info.asset_name.as_deref(), info.download_url.as_deref())
         else {
             return Err(UpdateError::NoAsset);
         };
+        if is_https(&self.config.api_base) && !is_https(url) {
+            return Err(UpdateError::InvalidRelease(
+                "the download URL must use HTTPS".into(),
+            ));
+        }
         // The file name comes from the network: only this platform's known asset names are written.
         if !self.config.platform.asset_names().contains(&name) {
             return Err(UpdateError::InvalidRelease(format!(
@@ -211,7 +227,7 @@ impl GithubUpdateClient {
         let target = dest_dir.join(name);
         let partial = dest_dir.join(format!("{name}.part"));
         let result = (|| {
-            let mut reader = response.body_mut().with_config().limit(u64::MAX).reader();
+            let mut reader = response.body_mut().with_config().limit(max_bytes).reader();
             let actual = write_hashed(&mut reader, &partial)?;
             verify_digest(expected.as_deref(), &actual)?;
             fs::rename(&partial, &target)?;
@@ -222,6 +238,11 @@ impl GithubUpdateClient {
         }
         result
     }
+}
+
+fn is_https(url: &str) -> bool {
+    url.split_once("://")
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https"))
 }
 
 /// Builds the [`UpdateInfo`] for `release` (or for no published release) against `current`.
@@ -537,6 +558,37 @@ pub(crate) mod tests {
         client.config.require_checksum = false;
         assert!(client.download(&info, &dir).await.is_ok());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn https_release_api_requires_an_https_asset() {
+        let server = serve_release("v2.0.0", b"payload", None);
+        let mut client = client(&server, "0.26.0");
+        let info = client.check("0.26.0").await.unwrap();
+        client.config.api_base = DEFAULT_API_BASE.into();
+        client.config.require_checksum = false;
+        let dir = temp_dir("download-scheme");
+        assert!(matches!(
+            client.download(&info, &dir).await,
+            Err(UpdateError::InvalidRelease(_))
+        ));
+        assert_eq!(server.requests.lock().unwrap().len(), 1);
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn oversized_download_removes_partial_and_preserves_previous_file() {
+        let server = serve_release("v2.0.0", b"12345", None);
+        let mut client = client(&server, "0.26.0");
+        client.config.require_checksum = false;
+        let info = client.check_blocking("0.26.0").unwrap();
+        let dir = temp_dir("download-limit");
+        let target = client.download_with_limit(&info, &dir, 5).unwrap();
+        fs::write(&target, b"previous").unwrap();
+        assert!(client.download_with_limit(&info, &dir, 4).is_err());
+        assert_eq!(fs::read(target).unwrap(), b"previous");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

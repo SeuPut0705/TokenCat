@@ -2,16 +2,16 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tokencat_daemon::core::{CatMood, HubConfig, HubSnapshot};
 use tokencat_daemon::{
-    CentralRuntime, ConfigSource, DaemonError, RuntimeHandle, RuntimeOptions, default_config_path,
-    load_or_init_config,
+    CentralHub, CentralRuntime, ConfigSource, DaemonError, RuntimeHandle, RuntimeOptions,
+    default_config_path, load_or_init_config,
 };
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 use crate::{commands, tray, window};
 
@@ -157,6 +157,7 @@ pub async fn start_hub(
     let outcome = match result {
         Ok(handle) => {
             let mut snapshots = handle.subscribe();
+            let hub = Arc::downgrade(&handle.hub());
             let first = handle.snapshot();
             state.with(|shared| {
                 shared.config = handle.config();
@@ -169,12 +170,8 @@ pub async fn start_hub(
             let app = app.clone();
             // Ends when the hub (and with it the sender) is dropped.
             tauri::async_runtime::spawn(async move {
-                loop {
-                    match snapshots.recv().await {
-                        Ok(snapshot) => publish(&app, &snapshot),
-                        Err(RecvError::Lagged(_)) => {}
-                        Err(RecvError::Closed) => break,
-                    }
+                while let Some(snapshot) = next_snapshot(&mut snapshots, &hub).await {
+                    publish(&app, &snapshot);
                 }
             });
             Ok(())
@@ -200,6 +197,21 @@ pub async fn start_hub(
     };
     emit_status(app);
     outcome
+}
+
+async fn next_snapshot(
+    snapshots: &mut Receiver<HubSnapshot>,
+    hub: &Weak<CentralHub>,
+) -> Option<HubSnapshot> {
+    match snapshots.recv().await {
+        Ok(snapshot) => Some(snapshot),
+        Err(RecvError::Lagged(_)) => {
+            // Subscribe before reading current state, dropping stale queued snapshots without missing new ones.
+            *snapshots = snapshots.resubscribe();
+            Some(hub.upgrade()?.snapshot())
+        }
+        Err(RecvError::Closed) => None,
+    }
 }
 
 fn publish(app: &AppHandle, snapshot: &HubSnapshot) {
@@ -229,5 +241,79 @@ pub async fn shutdown_hub(app: &AppHandle) {
         if !report.is_clean() {
             tracing::warn!(?report, "unclean hub shutdown");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokencat_daemon::core::{IngestEvent, ProviderKind, SessionUpsert, SourceKind};
+    use tokio::sync::broadcast;
+
+    #[tokio::test]
+    async fn pending_update_lookup_releases_the_runtime_lock() {
+        use tokencat_daemon::updater::{ClientConfig, GithubUpdateClient, Platform};
+        use tokencat_daemon::{CollectorSet, UpdateSource};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut config = ClientConfig::new(Platform::Windows);
+        config.api_base = format!("http://{}", listener.local_addr().unwrap());
+        let client = GithubUpdateClient::new(config, "1.0.0");
+        let handle = CentralRuntime::start(RuntimeOptions {
+            config: ConfigSource::InMemory(HubConfig::default()),
+            collectors: CollectorSet::NONE,
+            update_source: UpdateSource::Custom(Arc::new(client)),
+            ..RuntimeOptions::default()
+        })
+        .await
+        .unwrap();
+        let state = AppState::new();
+        *state.runtime.lock().await = Some(handle);
+        for use_cached in [false, true] {
+            let check = crate::update::check_update(&state, use_cached);
+            tokio::pin!(check);
+            let (mut socket, _) = tokio::select! {
+                connection = listener.accept() => connection.unwrap(),
+                result = &mut check => panic!("update check ended before HTTP request: {result:?}"),
+            };
+            let mut buf = [0; 1024];
+            assert!(socket.read(&mut buf).await.unwrap() > 0);
+            assert!(state.runtime.try_lock().is_ok());
+            socket
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            assert!(!check.await.unwrap().update_available);
+        }
+        state.runtime.into_inner().unwrap().shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn lagged_snapshot_receiver_recovers_current_hub_state_and_skips_backlog() {
+        let hub = Arc::new(CentralHub::new(HubConfig::default()));
+        let weak = Arc::downgrade(&hub);
+        let (tx, mut rx) = broadcast::channel(1);
+        let old = hub.snapshot();
+        tx.send(old.clone()).unwrap();
+        tx.send(old.clone()).unwrap();
+        let session = SessionUpsert::new(
+            SourceKind::Otlp,
+            "current",
+            ProviderKind::Codex,
+            old.generated_at,
+        );
+        hub.ingest(IngestEvent::SessionUpsert(session));
+        let recovered = next_snapshot(&mut rx, &weak).await.unwrap();
+        assert_eq!(recovered.sessions[0].id, "current");
+        assert!(matches!(
+            rx.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        drop(tx);
+        assert!(next_snapshot(&mut rx, &weak).await.is_none());
     }
 }

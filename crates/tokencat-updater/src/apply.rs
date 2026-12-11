@@ -83,24 +83,41 @@ pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
         .then_some(path)
 }
 
-/// Resolves a symlink stored at `entry` (relative to the archive root) with `target` lexically; `None` when the
-/// target is absolute or escapes `within` (also relative to the archive root).
-fn safe_link_target(entry: &Path, target: &str, within: &Path) -> Option<PathBuf> {
+/// At this point the only files in the fresh destination reserve symlink names. Check each path component
+/// on the destination filesystem, including components followed by `..` and aliases on case-insensitive disks.
+fn validate_link_target(dest: &Path, entry: &Path, target: &str) -> Result<(), UpdateError> {
+    let outside = || {
+        invalid(format!(
+            "symlink {} points outside TokenCat.app",
+            entry.display()
+        ))
+    };
     if target.is_empty() || target.starts_with('/') || target.contains(['\\', '\0', ':']) {
-        return None;
+        return Err(outside());
     }
-    let mut resolved: Vec<&std::ffi::OsStr> = entry.parent()?.iter().collect();
+    let mut resolved = entry.parent().ok_or_else(outside)?.to_owned();
+    let bundle = Path::new(MACOS_BUNDLE);
     for part in target.split('/') {
         match part {
             "" | "." => {}
             ".." => {
-                resolved.pop()?;
+                if !resolved.pop() || !resolved.starts_with(bundle) {
+                    return Err(outside());
+                }
             }
-            other => resolved.push(std::ffi::OsStr::new(other)),
+            other => {
+                resolved.push(other);
+                match fs::symlink_metadata(dest.join(&resolved)) {
+                    Ok(meta) if !meta.is_dir() => {
+                        return Err(invalid("symlink target traverses another symlink"));
+                    }
+                    Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err.into()),
+                    _ => {}
+                }
+            }
         }
     }
-    let resolved: PathBuf = resolved.iter().collect();
-    resolved.starts_with(within).then_some(resolved)
+    Ok(())
 }
 
 struct Entry {
@@ -185,13 +202,42 @@ pub fn extract_release_zip(
         }
     }
 
-    // Pass 2: write into a fresh folder.
-    if dest.exists() {
-        fs::remove_dir_all(dest)?;
+    match fs::symlink_metadata(dest) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(invalid("extraction root is a symlink"));
+        }
+        Ok(_) => fs::remove_dir_all(dest)?,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
     }
     fs::create_dir_all(dest)?;
+    // Reserve link sites with ordinary files. mkdir/create_new then reject any entry beneath or on
+    // a link, regardless of archive order or the filesystem's spelling of its name.
+    let mut links = Vec::new();
+    for entry in entries.iter().filter(|entry| entry.symlink) {
+        let out = dest.join(&entry.path);
+        fs::create_dir_all(out.parent().expect("entry has a parent"))?;
+        File::create_new(&out)?;
+        links.push((entry, String::new()));
+    }
     let mut budget = MAX_UNPACKED_BYTES;
-    for entry in &entries {
+    for (entry, target) in &mut links {
+        let file = zip
+            .by_index(entry.index)
+            .map_err(|e| invalid(format!("unreadable zip entry: {e}")))?;
+        file.take(4097)
+            .read_to_string(target)
+            .map_err(|e| invalid(format!("unreadable symlink: {e}")))?;
+        if target.len() > 4096 {
+            return Err(invalid("symlink target exceeds 4096 bytes"));
+        }
+        budget = budget
+            .checked_sub(target.len() as u64)
+            .ok_or_else(|| invalid("the archive unpacks to more than 1 GiB"))?;
+        validate_link_target(dest, &entry.path, target)?;
+    }
+
+    for entry in entries.iter().filter(|entry| !entry.symlink) {
         let out = dest.join(&entry.path);
         if entry.is_dir {
             fs::create_dir_all(&out)?;
@@ -203,21 +249,6 @@ pub fn extract_release_zip(
         let mut file = zip
             .by_index(entry.index)
             .map_err(|e| invalid(format!("unreadable zip entry: {e}")))?;
-        if entry.symlink {
-            let mut target = String::new();
-            file.by_ref()
-                .take(4096)
-                .read_to_string(&mut target)
-                .map_err(|e| invalid(format!("unreadable symlink: {e}")))?;
-            safe_link_target(&entry.path, &target, bundle).ok_or_else(|| {
-                invalid(format!(
-                    "symlink {} points outside TokenCat.app",
-                    entry.path.display()
-                ))
-            })?;
-            create_symlink(&target, &out)?;
-            continue;
-        }
         let mut writer = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -229,6 +260,12 @@ pub fn extract_release_zip(
         }
         budget -= written;
         set_mode(&out, entry.mode)?;
+    }
+    // All regular writes have finished. Each reserved site and its target are independent of every link.
+    for (entry, target) in links {
+        let out = dest.join(&entry.path);
+        fs::remove_file(&out)?;
+        create_symlink(&target, &out)?;
     }
     let item = dest.join(platform.install_item());
     Ok(ExtractedPayload {
@@ -665,6 +702,21 @@ pub struct UpdateLaunch {
 }
 
 impl UpdateLaunch {
+    /// A v0.x updater starts the replacement while it still owns the hub port. Both entry points
+    /// must finish this wait before starting the single-instance GUI or binding the listener.
+    pub fn wait_for_previous_process(&self) -> io::Result<()> {
+        if let Some(pid) = self.after_update_pid {
+            if pid == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid previous process ID",
+                ));
+            }
+            wait_for_pid(pid, Duration::from_secs(15))?;
+        }
+        Ok(())
+    }
+
     /// Reads both conventions from `args` (without the program name or with it; unknown arguments are ignored).
     /// `None` when neither is present.
     pub fn parse<I, S>(args: I) -> Option<UpdateLaunch>
@@ -687,6 +739,67 @@ impl UpdateLaunch {
     }
 }
 
+#[cfg(windows)]
+fn wait_for_pid(pid: u32, timeout: Duration) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    // Wait on one process handle. The old process may already have exited before we open it.
+    let millis = timeout.as_millis().min(i32::MAX as u128);
+    let script = format!(
+        r#"
+$ErrorActionPreference = 'Stop'
+try {{ $old = [System.Diagnostics.Process]::GetProcessById({pid}) }}
+catch [System.ArgumentException] {{ exit 0 }}
+if ($old.WaitForExit({millis})) {{ exit 0 }}
+exit 2"#
+    );
+    let status = Command::new(windows_powershell())
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .stdin(Stdio::null())
+        .status()?;
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(2) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("process {pid} is still running"),
+        )),
+        _ => Err(io::Error::other(format!(
+            "cannot wait for process {pid}: {status}"
+        ))),
+    }
+}
+
+#[cfg(unix)]
+fn wait_for_pid(pid: u32, timeout: Duration) -> io::Result<()> {
+    let deadline = Instant::now() + timeout;
+    let pid = pid.to_string();
+    loop {
+        let status = Command::new("/bin/ps")
+            .args(["-p", &pid, "-o", "stat="])
+            .output()?;
+        if status.status.code() == Some(1) && status.stderr.is_empty() {
+            return Ok(());
+        }
+        if !status.status.success() {
+            return Err(io::Error::other(format!(
+                "cannot query process {pid}: {}",
+                status.status
+            )));
+        }
+        if status.stdout.trim_ascii_start().starts_with(b"Z") {
+            return Ok(());
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("process {pid} is still running"),
+            ));
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(100)));
+    }
+}
+
 /// What [`cleanup_after_update`] removed or left.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CleanupReport {
@@ -699,7 +812,7 @@ pub struct CleanupReport {
 /// `TokenCat.update\` (Windows, both v0.x and v2), `.TokenCat.update/` (macOS). Safe to call at every launch.
 ///
 /// While the old process is still exiting its image cannot be deleted on Windows, so removal is retried until
-/// `timeout`; this doubles as the wait v0.x `--after-update <pid>` asks for. Blocking: run it off the async runtime.
+/// `timeout`. Blocking: run it off the async runtime.
 pub fn cleanup_after_update(target: &Path, platform: Platform, timeout: Duration) -> CleanupReport {
     let staging = default_staging_dir(target, platform);
     let mut pending = vec![staging.clone()];
@@ -744,7 +857,7 @@ mod tests {
         dir
     }
 
-    /// Builds a zip at `path`; entries ending in `/` are directories, `(name, None, Some(target))` are symlinks.
+    /// Builds a zip at `path`; entries ending in `/` are directories.
     fn make_zip(path: &Path, entries: &[(&str, &[u8])]) {
         let mut zip = zip::ZipWriter::new(File::create(path).unwrap());
         for (name, data) in entries {
@@ -760,14 +873,16 @@ mod tests {
         zip.finish().unwrap();
     }
 
-    fn make_zip_with_symlink(path: &Path, files: &[(&str, &[u8])], link: (&str, &str)) {
+    fn make_zip_with_links(path: &Path, files: &[(&str, &[u8])], links: &[(&str, &str)]) {
         let mut zip = zip::ZipWriter::new(File::create(path).unwrap());
         for (name, data) in files {
             zip.start_file(*name, SimpleFileOptions::default()).unwrap();
             zip.write_all(data).unwrap();
         }
-        zip.add_symlink(link.0, link.1, SimpleFileOptions::default())
-            .unwrap();
+        for &(name, target) in links {
+            zip.add_symlink(name, target, SimpleFileOptions::default())
+                .unwrap();
+        }
         zip.finish().unwrap();
     }
 
@@ -783,6 +898,42 @@ mod tests {
 </dict></plist>"#
         )
         .into_bytes()
+    }
+
+    #[test]
+    fn previous_process_waits_for_exit_and_reports_timeout() {
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("cmd.exe");
+            command.args(["/d", "/c", "more"]);
+            command
+        };
+        #[cfg(unix)]
+        let mut command = Command::new("/bin/cat");
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let stdin = child.stdin.take().unwrap();
+        let timeout = wait_for_pid(pid, Duration::from_millis(10));
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(stdin);
+        });
+        let launch = UpdateLaunch {
+            after_update_pid: Some(pid),
+            updated_from: None,
+        };
+        let waited = launch.wait_for_previous_process();
+        let exited = child.try_wait().unwrap().is_some();
+        releaser.join().unwrap();
+        child.wait().unwrap();
+        assert_eq!(timeout.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        waited.unwrap();
+        assert!(exited);
+        launch.wait_for_previous_process().unwrap();
     }
 
     #[test]
@@ -851,30 +1002,67 @@ mod tests {
             ("TokenCat.app/Contents/Info.plist", b"x"),
             ("TokenCat.app/Contents/MacOS/TokenCat", b"x"),
         ];
-        make_zip_with_symlink(
+        make_zip_with_links(
             &archive,
             files,
-            ("TokenCat.app/Contents/Escape", "../../../../etc"),
+            &[("TokenCat.app/Contents/Escape", "../../../../etc")],
         );
         let err = extract_release_zip(&archive, &dir.join("out"), Platform::MacOs).unwrap_err();
         assert!(err.to_string().contains("outside TokenCat.app"), "{err}");
-        assert_eq!(
-            safe_link_target(
+        assert!(
+            validate_link_target(
+                &dir.join("out"),
                 Path::new("TokenCat.app/Contents/Frameworks/Current"),
                 "A",
-                Path::new("TokenCat.app")
-            ),
-            Some(PathBuf::from("TokenCat.app/Contents/Frameworks/A"))
+            )
+            .is_ok()
         );
-        assert_eq!(
-            safe_link_target(
-                Path::new("TokenCat.app/x"),
-                "/usr/bin",
-                Path::new("TokenCat.app")
-            ),
-            None
+        assert!(
+            validate_link_target(&dir.join("out"), Path::new("TokenCat.app/x"), "/usr/bin",)
+                .is_err()
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn chained_bundle_links_are_rejected_in_either_archive_order() {
+        let dir = temp_dir("link-order");
+        let archive = dir.join("mac.zip");
+        let out = dir.join("out");
+        let files: &[(&str, &[u8])] = &[
+            ("TokenCat.app/Contents/Info.plist", b"plist"),
+            ("TokenCat.app/Contents/MacOS/TokenCat", b"exe"),
+        ];
+        let binary = ("TokenCat.app/Contents/Binary", "MacOS/TokenCat");
+        for via in ["Binary", "Binary/../Info.plist"] {
+            let alias = ("TokenCat.app/Contents/Alias", via);
+            for links in [[binary, alias], [alias, binary]] {
+                make_zip_with_links(&archive, files, &links);
+                let err = extract_release_zip(&archive, &out, Platform::MacOs).unwrap_err();
+                assert!(
+                    err.to_string().contains("traverses another symlink"),
+                    "{err}"
+                );
+            }
+        }
+        // A regular file below a reserved link site cannot be extracted through it.
+        make_zip_with_links(
+            &archive,
+            files,
+            &[("TokenCat.app/Contents/MacOS", "Resources")],
+        );
+        assert!(extract_release_zip(&archive, &out, Platform::MacOs).is_err());
+        assert!(
+            !out.join("TokenCat.app/Contents/Resources/TokenCat")
+                .exists()
+        );
+        #[cfg(unix)]
+        {
+            make_zip_with_links(&archive, files, &[binary]);
+            extract_release_zip(&archive, &out, Platform::MacOs).unwrap();
+            assert_eq!(fs::read(out.join(binary.0)).unwrap(), b"exe");
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

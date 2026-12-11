@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use tokencat_core::{
     ActivityState, CollectorHealth, IngestEvent, ParseError, ParserEnv, ProviderKind,
-    SessionUpsert, SourceKind, SpeedMeasurement, TokenUsage,
+    SessionUpsert, SourceKind, TokenUsage,
 };
 
 pub(crate) fn json(line: &str) -> Result<Value, ParseError> {
@@ -74,7 +74,6 @@ pub(crate) fn upsert(
 ) -> SessionUpsert {
     let mut event = SessionUpsert::new(SourceKind::LogParser, id, provider, at);
     event.state = state;
-    event.speed = Some(SpeedMeasurement::unmeasured());
     event
 }
 
