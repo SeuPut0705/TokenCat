@@ -2,6 +2,20 @@
 
 The release workflow puts the `## <version>` entry into that version's release notes. · 릴리스 워크플로가 `## <버전>` 항목을 그 버전의 릴리스 노트에 넣습니다.
 
+## 0.26.0
+
+**macOS and Windows**
+
+- GUI launches now resolve allowlisted path and config environment variables (shell files and login shell on macOS; live User and Machine registry on Windows) without restarting, and support `TOKENCAT_EXTRA_HOMES` and comma-separated `CODEX_HOME`. · GUI 실행 시에도 허용 목록에 있는 경로·설정 환경변수(macOS는 셸 파일과 로그인 셸, Windows는 사용자·시스템 레지스트리)를 재시작 없이 반영하며, `TOKENCAT_EXTRA_HOMES`와 쉼표로 구분된 `CODEX_HOME`을 지원합니다.
+- Watched roots, client profiles (omp), VS Code editors, custom `HERMES_HOME`, and `<APP>_DB` overrides refresh dynamically; `LogWatcher` automatically restarts when watched folders are added, replaced, or error out. · 감시 루트, 클라이언트 프로필(omp), VS Code 계열 편집기, 사용자 지정 `HERMES_HOME`, `<APP>_DB` 경로가 동적으로 갱신되며, 감시 폴더가 추가·교체되거나 오류가 나면 `LogWatcher`가 자동으로 다시 시작됩니다.
+- Subagent folders containing dots (`.`) in Claude Code, Gemini CLI, and Qwen Code are now discovered properly. · Claude Code, Gemini CLI, Qwen Code에서 점(`.`)이 들어간 하위 에이전트 폴더도 정상적으로 탐색합니다.
+- Telemetry setup and disconnect now follow `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GEMINI_CLI_HOME`, and `QWEN_HOME`/`QWEN_RUNTIME_DIR`, restoring recorded paths even after those variables are unset. · 실측 설정과 연결 해제가 `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GEMINI_CLI_HOME`, `QWEN_HOME`/`QWEN_RUNTIME_DIR`을 따르며, 환경변수가 해제된 뒤에도 기록된 경로를 복원합니다.
+
+**Windows**
+
+- Running WSL distributions (`\\wsl.localhost\<distro>\home\*`) are now tracked automatically without waking stopped distributions, with `wsl -d <distro> --cd …` resume commands and File Explorer path mapping. · 중지된 배포판을 깨우지 않고 실행 중인 WSL 배포판(`\\wsl.localhost\<distro>\home\*`)을 자동으로 추적하며, `wsl -d <distro> --cd …` 이어하기 명령과 파일 탐색기 경로 매핑을 지원합니다.
+- Case-insensitive path tracking and true NTFS file identity (`GetFileInformationByHandle`) prevent duplicate entries and missed log replacements during NTFS creation-time tunneling. · 대소문자를 구분하지 않는 경로 추적과 실제 NTFS 파일 식별(`GetFileInformationByHandle`)로 중복 항목과 NTFS 생성 시각 터널링 중 로그 교체 누락을 방지합니다.
+
 ## 0.25.2
 
 **macOS and Windows**
