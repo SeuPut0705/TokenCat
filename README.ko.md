@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SeuPut0705/TokenCat/releases/latest"><img alt="최신 릴리스" src="https://img.shields.io/github/v/release/SeuPut0705/TokenCat?style=flat-square&label=release&color=4b55c8"></a>
+  <a href="https://github.com/seuput-inc/TokenCat/releases/latest"><img alt="최신 릴리스" src="https://img.shields.io/github/v/release/seuput-inc/TokenCat?style=flat-square&label=release&color=4b55c8"></a>
   <img alt="Rust · Tauri v2" src="https://img.shields.io/badge/Rust-Tauri%20v2-3b4252?style=flat-square">
   <img alt="macOS · Windows" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows-4b55c8?style=flat-square">
   <img alt="개인정보: 로컬 데이터" src="https://img.shields.io/badge/privacy-local%20data-4b55c8?style=flat-square">
@@ -19,9 +19,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SeuPut0705/TokenCat/releases/latest/download/TokenCat-macOS.zip"><img alt="macOS용 내려받기" src="https://img.shields.io/badge/Download-macOS-4b55c8?style=for-the-badge"></a>
+  <a href="https://github.com/seuput-inc/TokenCat/releases/latest/download/TokenCat-macOS.zip"><img alt="macOS용 내려받기" src="https://img.shields.io/badge/Download-macOS-4b55c8?style=for-the-badge"></a>
   &nbsp;
-  <a href="https://github.com/SeuPut0705/TokenCat/releases/latest/download/TokenCat-Windows.zip"><img alt="Windows용 내려받기" src="https://img.shields.io/badge/Download-Windows%2010%2F11-3b4252?style=for-the-badge"></a>
+  <a href="https://github.com/seuput-inc/TokenCat/releases/latest/download/TokenCat-Windows.zip"><img alt="Windows용 내려받기" src="https://img.shields.io/badge/Download-Windows%2010%2F11-3b4252?style=for-the-badge"></a>
   <br>
   <sub>무료 오픈 소스 · <a href="#설치">설치</a> · <a href="#v0x에서-업데이트">v0.x에서 업데이트</a></sub>
 </p>
@@ -30,6 +30,16 @@
   <img src="app/previews/flyout-dark.png" width="320" alt="어두운 테마의 TokenCat v2 트레이 플라이아웃: 고양이 기분, 출처·상태가 붙은 실시간 세션, 출력 토큰">
   &nbsp;
   <img src="app/previews/dashboard-light-en.png" width="460" alt="밝은 테마의 TokenCat v2 대시보드(영어)">
+</p>
+
+<p align="center">
+  <img src="app/previews/widget-dark.png" width="380" alt="어두운 테마의 TokenCat 플로팅 미니 위젯">
+  &nbsp;
+  <img src="app/previews/widget-light.png" width="380" alt="밝은 테마의 TokenCat 플로팅 미니 위젯">
+</p>
+
+<p align="center">
+  <img src="app/previews/cat-skins.png" width="560" alt="TokenCat 고양이 스킨 4종">
 </p>
 
 <p align="center">
@@ -84,7 +94,7 @@ curl -s http://127.0.0.1:16493/v1/events -H 'content-type: application/json' \
 
 ## 설치
 
-[최신 릴리스 페이지](https://github.com/SeuPut0705/TokenCat/releases/latest)에 있으며, 릴리스 노트에 모든 파일의 SHA-256이 있습니다.
+[최신 릴리스 페이지](https://github.com/seuput-inc/TokenCat/releases/latest)에 있으며, 릴리스 노트에 모든 파일의 SHA-256이 있습니다.
 
 ### macOS
 
@@ -142,7 +152,7 @@ Windows 10과 11(x64). 설치 프로그램은 없습니다. Microsoft Edge WebVi
 | `Assets/` | 원본 픽셀 아트(러너 시트·머리·아이콘)와 결정적 생성기 |
 | `v0.26.0` 태그 | v0.x 앱(macOS용 Swift, Windows용 .NET). v2에서 제거했고 Git 기록에 남아 있습니다 |
 
-미리보기(`?demo=1`로 렌더링): [플라이아웃, 어두운 테마](app/previews/flyout-dark.png) · [플라이아웃, 밝은 테마](app/previews/flyout-light.png) · [대시보드, 어두운 테마](app/previews/dashboard-dark.png) · [대시보드, 밝은 테마(영어)](app/previews/dashboard-light-en.png) · [설정, 어두운 테마](app/previews/settings-dark.png)
+미리보기(`?demo=1`로 렌더링): [플라이아웃, 어두운 테마](app/previews/flyout-dark.png) · [플라이아웃, 밝은 테마](app/previews/flyout-light.png) · [대시보드, 어두운 테마](app/previews/dashboard-dark.png) · [대시보드, 밝은 테마(영어)](app/previews/dashboard-light-en.png) · [설정, 어두운 테마](app/previews/settings-dark.png) · [위젯, 어두운 테마](app/previews/widget-dark.png) · [위젯, 밝은 테마](app/previews/widget-light.png) · [고양이 스킨](app/previews/cat-skins.png)
 
 ## 개발
 

@@ -396,7 +396,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) const LATEST: &str = "/repos/SeuPut0705/TokenCat/releases/latest";
+    pub(crate) const LATEST: &str = "/repos/seuput-inc/TokenCat/releases/latest";
 
     pub(crate) fn sha256_hex(data: &[u8]) -> String {
         hex(&Sha256::digest(data))

@@ -14,7 +14,7 @@ members = [
 version = "2.0.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/SeuPut0705/TokenCat"
+repository = "https://github.com/seuput-inc/TokenCat"
 rust-version = "1.88"
 
 [workspace.dependencies]

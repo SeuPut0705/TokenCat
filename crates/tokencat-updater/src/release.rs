@@ -1,6 +1,6 @@
 //! The GitHub Release contract shared with the v0.x apps and `.github/workflows/release.yml`.
 //!
-//! - `GET {api}/repos/SeuPut0705/TokenCat/releases/latest`; tag `v<semver>`.
+//! - `GET {api}/repos/seuput-inc/TokenCat/releases/latest`; tag `v<semver>`.
 //! - Assets: `TokenCat-Windows.zip` (flat `TokenCat.exe` and optional `LICENSE`) and `TokenCat-macOS.zip`
 //!   (`TokenCat.app` at the root). Mac apps up to 0.18.1 read the same bytes as `TokenCat.zip`, which is used only
 //!   from a release without the new name.
@@ -16,7 +16,7 @@ use crate::version::Version;
 /// GitHub's REST API root.
 pub const DEFAULT_API_BASE: &str = "https://api.github.com";
 /// `owner/name` of the release repository.
-pub const DEFAULT_REPO: &str = "SeuPut0705/TokenCat";
+pub const DEFAULT_REPO: &str = "seuput-inc/TokenCat";
 
 pub const WINDOWS_ASSET: &str = "TokenCat-Windows.zip";
 pub const MACOS_ASSET: &str = "TokenCat-macOS.zip";
@@ -223,7 +223,7 @@ pub(crate) mod tests {
             .collect();
         serde_json::json!({
             "tag_name": tag,
-            "html_url": format!("https://github.com/SeuPut0705/TokenCat/releases/tag/{tag}"),
+            "html_url": format!("https://github.com/seuput-inc/TokenCat/releases/tag/{tag}"),
             "draft": false, "prerelease": false, "body": body, "assets": assets,
             "author": {"login": "x"}, "id": 1
         })

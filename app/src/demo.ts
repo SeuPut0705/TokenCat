@@ -450,7 +450,7 @@ export class DemoHub {
       current_version: DEMO_VERSION,
       latest_version: "2.1.0",
       update_available: true,
-      release_url: "https://github.com/SeuPut0705/TokenCat/releases/tag/v2.1.0",
+      release_url: "https://github.com/seuput-inc/TokenCat/releases/tag/v2.1.0",
       asset_name: "TokenCat-Windows.zip",
       download_url: null,
       sha256: null,

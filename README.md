@@ -11,7 +11,7 @@ English · [한국어](README.ko.md)
 </p>
 
 <p align="center">
-  <a href="https://github.com/SeuPut0705/TokenCat/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/SeuPut0705/TokenCat?style=flat-square&label=release&color=4b55c8"></a>
+  <a href="https://github.com/seuput-inc/TokenCat/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/seuput-inc/TokenCat?style=flat-square&label=release&color=4b55c8"></a>
   <img alt="Rust · Tauri v2" src="https://img.shields.io/badge/Rust-Tauri%20v2-3b4252?style=flat-square">
   <img alt="macOS · Windows" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows-4b55c8?style=flat-square">
   <img alt="Privacy: local data" src="https://img.shields.io/badge/privacy-local%20data-4b55c8?style=flat-square">
@@ -19,9 +19,9 @@ English · [한국어](README.ko.md)
 </p>
 
 <p align="center">
-  <a href="https://github.com/SeuPut0705/TokenCat/releases/latest/download/TokenCat-macOS.zip"><img alt="Download for macOS" src="https://img.shields.io/badge/Download-macOS-4b55c8?style=for-the-badge"></a>
+  <a href="https://github.com/seuput-inc/TokenCat/releases/latest/download/TokenCat-macOS.zip"><img alt="Download for macOS" src="https://img.shields.io/badge/Download-macOS-4b55c8?style=for-the-badge"></a>
   &nbsp;
-  <a href="https://github.com/SeuPut0705/TokenCat/releases/latest/download/TokenCat-Windows.zip"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows%2010%2F11-3b4252?style=for-the-badge"></a>
+  <a href="https://github.com/seuput-inc/TokenCat/releases/latest/download/TokenCat-Windows.zip"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows%2010%2F11-3b4252?style=for-the-badge"></a>
   <br>
   <sub>Free and open source · <a href="#install">Install</a> · <a href="#updating-from-v0x">Updating from v0.x</a></sub>
 </p>
@@ -30,6 +30,16 @@ English · [한국어](README.ko.md)
   <img src="app/previews/flyout-dark.png" width="320" alt="TokenCat v2 tray flyout in the dark theme: the cat's mood, live sessions with their source and state, and output tokens">
   &nbsp;
   <img src="app/previews/dashboard-light-en.png" width="460" alt="TokenCat v2 dashboard in the light theme (English)">
+</p>
+
+<p align="center">
+  <img src="app/previews/widget-dark.png" width="380" alt="TokenCat floating mini widget in the dark theme">
+  &nbsp;
+  <img src="app/previews/widget-light.png" width="380" alt="TokenCat floating mini widget in the light theme">
+</p>
+
+<p align="center">
+  <img src="app/previews/cat-skins.png" width="560" alt="The four TokenCat cat skins">
 </p>
 
 <p align="center">
@@ -84,7 +94,7 @@ Pushed events also accept native hub events, `{"events": [...]}` batches and bar
 
 ## Install
 
-Releases are on the [latest release page](https://github.com/SeuPut0705/TokenCat/releases/latest), with the SHA-256 of every file in the notes.
+Releases are on the [latest release page](https://github.com/seuput-inc/TokenCat/releases/latest), with the SHA-256 of every file in the notes.
 
 ### macOS
 
@@ -142,7 +152,7 @@ The app is replaced in the same place (`/Applications/TokenCat.app` or `%LOCALAP
 | `Assets/` | Source pixel art (runner sheets, heads, icons) and its deterministic generator |
 | `v0.26.0` tag | The v0.x apps (Swift for macOS, .NET for Windows), removed from v2 and kept in Git history |
 
-Previews (rendered with `?demo=1`): [flyout, dark](app/previews/flyout-dark.png) · [flyout, light](app/previews/flyout-light.png) · [dashboard, dark](app/previews/dashboard-dark.png) · [dashboard, light (English)](app/previews/dashboard-light-en.png) · [settings, dark](app/previews/settings-dark.png)
+Previews (rendered with `?demo=1`): [flyout, dark](app/previews/flyout-dark.png) · [flyout, light](app/previews/flyout-light.png) · [dashboard, dark](app/previews/dashboard-dark.png) · [dashboard, light (English)](app/previews/dashboard-light-en.png) · [settings, dark](app/previews/settings-dark.png) · [widget, dark](app/previews/widget-dark.png) · [widget, light](app/previews/widget-light.png) · [cat skins](app/previews/cat-skins.png)
 
 ## Development
 

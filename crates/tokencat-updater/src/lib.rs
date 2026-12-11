@@ -1,7 +1,7 @@
 //! Self-update for TokenCat v2, compatible with the v0.x release contract.
 //!
 //! - [`client`]: [`GithubUpdateClient`] implements [`tokencat_core::UpdateClient`] against
-//!   `GET https://api.github.com/repos/SeuPut0705/TokenCat/releases/latest` and downloads the platform asset with
+//!   `GET https://api.github.com/repos/seuput-inc/TokenCat/releases/latest` and downloads the platform asset with
 //!   mandatory SHA-256 verification.
 //! - [`apply`]: zip-slip-safe extraction, layout and bundle checks, and the in-place swap with backup, rollback and
 //!   relaunch (`--updated-from <old>`), plus the v0.x `--after-update <pid>` handshake and cleanup.
