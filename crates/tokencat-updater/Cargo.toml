@@ -1,6 +1,6 @@
 [package]
 name = "tokencat-updater"
-description = "Release checks and verified downloads for TokenCat self-update."
+description = "Release checks, verified downloads, self-replacement and v0.x migration for TokenCat."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,6 +9,20 @@ rust-version.workspace = true
 
 [dependencies]
 tokencat-core.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+plist = { version = "1.7", default-features = false }
+sha2 = "0.10"
+# Native TLS (SChannel / Security.framework): the OS trust store, no C toolchain at build time.
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tokio-util.workspace = true
 
 [lints]
 workspace = true
