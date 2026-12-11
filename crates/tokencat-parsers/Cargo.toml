@@ -1,0 +1,14 @@
+[package]
+name = "tokencat-parsers"
+description = "Agent log parsers (Claude Code, Codex, omp, ...) that turn local logs into TokenCat ingest events."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tokencat-core.workspace = true
+
+[lints]
+workspace = true

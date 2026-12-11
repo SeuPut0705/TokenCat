@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/tokencat-core",
+    "crates/tokencat-ingest",
+    "crates/tokencat-detectors",
+    "crates/tokencat-parsers",
+    "crates/tokencat-updater",
+    "crates/tokencat-daemon",
+]
+
+[workspace.package]
+version = "2.0.0-alpha.1"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/SeuPut0705/TokenCat"
+rust-version = "1.88"
+
+[workspace.dependencies]
+tokencat-core = { path = "crates/tokencat-core" }
+tokencat-ingest = { path = "crates/tokencat-ingest" }
+tokencat-detectors = { path = "crates/tokencat-detectors" }
+tokencat-parsers = { path = "crates/tokencat-parsers" }
+tokencat-updater = { path = "crates/tokencat-updater" }
+
+async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["sync", "macros", "rt", "rt-multi-thread", "time"] }
+tokio-util = "0.7"
+tracing = "0.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

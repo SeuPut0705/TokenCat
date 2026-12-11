@@ -1,0 +1,14 @@
+[package]
+name = "tokencat-ingest"
+description = "Local ingest endpoints (OTLP receiver and /v1/events push API) feeding the TokenCat hub."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tokencat-core.workspace = true
+
+[lints]
+workspace = true

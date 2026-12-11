@@ -5,3 +5,8 @@ dist/
 .claude/worktrees/
 windows/**/bin/
 windows/**/obj/
+
+# Rust v2 workspace
+/target/
+**/src-tauri/target/
+**/src-tauri/gen/schemas/
