@@ -32,7 +32,7 @@ extension TokenLogFormat {
                 entry.lastPathComponent.hasPrefix("session-") && (entry.pathExtension == "jsonl"
                     || (entry.pathExtension == "json" && !jsonl.contains(entry.lastPathComponent + "l")))
             })
-            for parent in entries where parent.pathExtension.isEmpty {
+            for parent in entries where discovery.isFolder(parent) {
                 subagents.append(contentsOf: discovery.children(parent).filter { $0.pathExtension == "jsonl" })
             }
         }
@@ -53,7 +53,7 @@ extension TokenLogFormat {
         var subagents: [URL] = []
         for project in roots.flatMap(discovery.children) {
             main.append(contentsOf: discovery.children(project.appendingPathComponent("chats")).filter { $0.pathExtension == "jsonl" })
-            for session in discovery.children(project.appendingPathComponent("subagents")) where session.pathExtension.isEmpty {
+            for session in discovery.children(project.appendingPathComponent("subagents")) where discovery.isFolder(session) {
                 subagents.append(contentsOf: discovery.children(session).filter {
                     $0.pathExtension == "jsonl" && $0.lastPathComponent.hasPrefix("agent-")
                 })

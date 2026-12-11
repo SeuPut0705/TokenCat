@@ -5,8 +5,8 @@ extension TokenLogFormat {
     /// The SQLite store of OpenCode and of the apps built on it (`OpenCodeApp`): `<app>.db`, a channel build's
     /// `<app>-<channel>.db`, or the `<APP>_DB` file. One reader covers every session in it.
     static let opencode = TokenLogFormat(files: { roots, discovery in
-        discovery.recent(roots.flatMap(discovery.children).filter { OpenCodeLog.isDatabase($0.path) })
-    }, isLog: OpenCodeLog.isDatabase, open: { OpenCodeLog(url: $0) })
+        discovery.recent(roots.flatMap(discovery.children).filter { OpenCodeLog.isDatabase($0.path, overrides: discovery.openCodeOverrides) })
+    }, isLog: { OpenCodeLog.isDatabase($0) }, open: { OpenCodeLog(url: $0) })
 }
 
 /// OpenCode and the apps built on its store, which keep its schema in their own data folder: Kilo Code (the Kilo CLI and
@@ -29,21 +29,29 @@ struct OpenCodeApp {
         return TokenProvider.dataHome(home, environment).appendingPathComponent(name)
     }
 
-    /// The `variable` file: an absolute path, else a path inside the data folder; `:memory:` is no file.
+    /// The `variable` file: an absolute path (or leading `~`), else a path inside the data folder; `:memory:` is no file.
     func databasePath(_ home: URL, _ environment: [String: String]) -> URL? {
-        guard let value = environment[variable], !value.isEmpty, value != ":memory:" else { return nil }
+        guard var value = environment[variable], !value.isEmpty, value != ":memory:" else { return nil }
+        if value == "~" { value = home.path }
+        else if value.hasPrefix("~/") { value = home.path + String(value.dropFirst()) }
         return value.hasPrefix("/") ? URL(fileURLWithPath: value).standardizedFileURL
             : dataFolder(home, environment).appendingPathComponent(value).standardizedFileURL
     }
 
-    private static let overrides: [(path: String, app: OpenCodeApp)] = all.compactMap { app in
-        app.databasePath(FileManager.default.homeDirectoryForCurrentUser, ProcessInfo.processInfo.environment).map { ($0.path, app) }
+    static func overrides(home: URL, environment: [String: String]) -> [(path: String, app: OpenCodeApp)] {
+        all.flatMap { app -> [(path: String, app: OpenCodeApp)] in
+            guard let url = app.databasePath(home, environment) else { return [] }
+            let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+            return resolved == url.path ? [(url.path, app)] : [(url.path, app), (resolved, app)]
+        }
     }
 
     /// The app whose database a path is: a `variable` file, else by file name. Kilo's channel build keeps a
     /// pre-existing `opencode-<channel>.db` in its own folder.
-    static func of(_ path: String) -> OpenCodeApp? {
-        if let override = overrides.first(where: { $0.path == path }) { return override.app }
+    static func of(_ path: String, overrides: [(path: String, app: OpenCodeApp)]? = nil) -> OpenCodeApp? {
+        let activeOverrides = overrides ?? Self.overrides(home: FileManager.default.homeDirectoryForCurrentUser, environment: EnvironmentResolver.current())
+        let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
+        if let override = activeOverrides.first(where: { $0.path == path || $0.path == standardized }) { return override.app }
         let url = URL(fileURLWithPath: path)
         let file = url.lastPathComponent
         guard let app = all.first(where: { file == "\($0.name).db" || (file.hasPrefix("\($0.name)-") && file.hasSuffix(".db")) }) else { return nil }
@@ -84,13 +92,15 @@ final class OpenCodeLog: TokenLogReader {
     private var signature: [Int64]?
     private var sessions: [String: Session] = [:]
 
-    init(url: URL) {
+    init(url: URL, clientName: String? = nil) {
         self.url = url
-        clientName = OpenCodeApp.of(url.path)?.client
+        self.clientName = clientName ?? OpenCodeApp.of(url.path)?.client
     }
 
     /// A database `files` lists: an `OpenCodeApp`'s default or channel file name, or its `<APP>_DB` file.
-    static func isDatabase(_ path: String) -> Bool { OpenCodeApp.of(path) != nil }
+    static func isDatabase(_ path: String, overrides: [(path: String, app: OpenCodeApp)]? = nil) -> Bool {
+        OpenCodeApp.of(path, overrides: overrides) != nil
+    }
 
     // MARK: Reading
 

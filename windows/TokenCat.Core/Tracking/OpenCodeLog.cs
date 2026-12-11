@@ -16,7 +16,8 @@ public sealed partial record TokenLogFormat
     /// The SQLite store of OpenCode and of the apps built on it (`OpenCodeApp`): `<app>.db`, a channel build's
     /// `<app>-<channel>.db`, or the `<APP>_DB` file. One reader covers every session in it.
     public static readonly TokenLogFormat OpenCode = new(
-        (roots, discovery) => discovery.Recent(roots.SelectMany(TokenDiscovery.Children).Where(entry => entry is FileInfo && OpenCodeLog.IsDatabase(entry.FullName))),
+        (roots, discovery) => discovery.Recent(roots.SelectMany(TokenDiscovery.Children)
+            .Where(entry => entry is FileInfo && OpenCodeLog.IsDatabase(entry.FullName, discovery.OpenCodeOverrides))),
         OpenCodeLog.IsDatabase, path => new OpenCodeLog(path));
 }
 
@@ -35,23 +36,26 @@ public sealed record OpenCodeApp(string Name, string Variable, string? Client)
         Name == "mimocode" && TokenProvider.EnvPath(home, env, "MIMOCODE_HOME") is { } root ? Path.Combine(root, "data")
             : Path.Combine(TokenProvider.DataHome(home, env), Name);
 
-    /// The `Variable` file: a rooted path, else a path inside the data folder; `:memory:` is no file.
+    /// The `Variable` file: a rooted path (or leading `~`), else a path inside the data folder; `:memory:` is no file.
     public string? DatabasePath(string home, Func<string, string?> env)
     {
         if (env(Variable) is not { Length: > 0 } value || value == ":memory:") return null;
+        if (value == "~" || value.StartsWith("~/", StringComparison.Ordinal) || value.StartsWith(@"~\", StringComparison.Ordinal))
+            value = home + value[1..];
         try { return Path.GetFullPath(Path.IsPathRooted(value) ? value : Path.Combine(DataFolder(home, env), value)); }
         catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException or SecurityException) { return null; }
     }
 
-    static readonly (string Path, OpenCodeApp App)[] Overrides =
-        [.. All.Select(app => (app.DatabasePath(AppPaths.Home, Environment.GetEnvironmentVariable), app)).Where(entry => entry.Item1 is not null)
+    public static IReadOnlyList<(string Path, OpenCodeApp App)> OverridesFor(string home, Func<string, string?> env) =>
+        [.. All.Select(app => (app.DatabasePath(home, env), app)).Where(entry => entry.Item1 is not null)
             .Select(entry => (entry.Item1!, entry.app))];
 
     /// The app whose database a path is: a `Variable` file, else by file name. Kilo's channel build keeps a pre-existing
     /// `opencode-<channel>.db` in its own folder.
-    public static OpenCodeApp? Of(string path)
+    public static OpenCodeApp? Of(string path, IReadOnlyList<(string Path, OpenCodeApp App)>? overrides = null)
     {
-        foreach (var (file, app) in Overrides)
+        var activeOverrides = overrides ?? OverridesFor(AppPaths.Home, EnvironmentResolver.Lookup);
+        foreach (var (file, app) in activeOverrides)
             if (string.Equals(path, file, StringComparison.OrdinalIgnoreCase)) return app;
         var name = Path.GetFileName(path);
         var match = All.FirstOrDefault(app => name == $"{app.Name}.db"
@@ -85,11 +89,11 @@ public sealed record OpenCodeApp(string Name, string Variable, string? Client)
 ///   times: its `time.streamed` when recorded, else the step's end when it ran no tool, else the last tool's execution start
 ///   when a tool came last. Request processing rate, first-response wait included; nothing is measured when a part could
 ///   not be read.
-public sealed class OpenCodeLog(string path) : ITokenLogReader
+public sealed class OpenCodeLog(string path, string? clientName = null) : ITokenLogReader
 {
     public string Path { get; } = path;
     /// "Kilo Code" or "MiMo Code" for those apps' databases; null for OpenCode's.
-    public string? ClientName { get; } = OpenCodeApp.Of(path)?.Client;
+    public string? ClientName { get; } = clientName ?? OpenCodeApp.Of(path)?.Client;
     long[]? signature;
     DateTimeOffset? lastRead;
     Dictionary<string, OpenCodeSession> sessions = new(StringComparer.Ordinal);
@@ -99,6 +103,7 @@ public sealed class OpenCodeLog(string path) : ITokenLogReader
 
     /// A database `Files` lists: an `OpenCodeApp`'s default or channel file name, or its `<APP>_DB` file.
     public static bool IsDatabase(string path) => OpenCodeApp.Of(path) is not null;
+    public static bool IsDatabase(string path, IReadOnlyList<(string Path, OpenCodeApp App)>? overrides) => OpenCodeApp.Of(path, overrides) is not null;
 
     // Reading
 

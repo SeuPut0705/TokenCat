@@ -25,10 +25,12 @@ enum LiveLimits {
 
     // MARK: Codex
 
-    /// GUI apps get a minimal PATH, so the usual install folders are searched too.
-    static func searchPath(home: String = FileManager.default.homeDirectoryForCurrentUser.path) -> [String] {
-        (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+    /// GUI apps get a minimal PATH, so the resolved shell PATH and usual install folders are searched too.
+    static func searchPath(home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+                           environment: [String: String] = EnvironmentResolver.current()) -> [String] {
+        (environment["PATH"] ?? "").split(separator: ":").map(String.init)
             + ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.npm-global/bin",
+               "\(home)/.bun/bin", "\(home)/.volta/bin", "\(home)/.local/share/mise/shims",
                "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin"]
     }
 
@@ -56,8 +58,11 @@ enum LiveLimits {
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = executable
         process.arguments = ["app-server"]
-        // An npm install is a node script, so the child gets the searched folders too.
-        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": searchPath().joined(separator: ":")]) { $1 }
+        // An npm install is a node script, so the child gets the searched folders and any resolved CODEX_HOME.
+        let resolvedEnv = EnvironmentResolver.current()
+        var childEnv = ProcessInfo.processInfo.environment.merging(["PATH": searchPath(environment: resolvedEnv).joined(separator: ":")]) { $1 }
+        if let codexHome = resolvedEnv["CODEX_HOME"], !codexHome.isEmpty { childEnv["CODEX_HOME"] = codexHome }
+        process.environment = childEnv
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -292,7 +297,7 @@ enum LiveLimits {
             return outcome
         }
         guard slot.provider == .claude else { outcome.note = "no live limits for \(slot.provider.title)"; return outcome }
-        let environment = ProcessInfo.processInfo.environment
+        let environment = EnvironmentResolver.current()
         let home = FileManager.default.homeDirectoryForCurrentUser
         let defaultDirectory = home.appendingPathComponent(".claude")
         let codeAccount = accounts.claudeAccount(configDirectory: defaultDirectory)

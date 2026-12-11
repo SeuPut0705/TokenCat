@@ -475,7 +475,7 @@ public static class TrackerChecks
                 Codex("task_started", "2026-10-04T04:00:00Z", """{"turn_id":"b"}"""),
                 Usage(20, 20, "2026-10-04T04:00:01Z")));
             var now = At("2026-10-04T04:00:03Z");
-            var tracker = new TokenTracker(root, () => now, discoveryIntervalSeconds: 0);
+            var tracker = new TokenTracker(root, () => now, discoveryIntervalSeconds: 0, environment: _ => null);
             var first = tracker.Sample();
             check(first.Count == 2 && first.All(r => r.Active && r.LastOutputTokens == null && r.LastTurnDurationSeconds == null),
                   "Partial JSONL or simultaneous sessions were combined");
@@ -504,7 +504,7 @@ public static class TrackerChecks
             var switched = tracker.Sample().FirstOrDefault(r => r.SessionID == "session-a");
             check(switched?.Model == "model-a-new" && switched?.LastOutputTokens == 100,
                   "Changing the current model reassigned an earlier measurement to the new model");
-            check(new TokenTracker(Path.Combine(root, "empty"), () => now).Sample().Count == 0, "An empty log directory fabricated provider rows");
+            check(new TokenTracker(Path.Combine(root, "empty"), () => now, environment: _ => null).Sample().Count == 0, "An empty log directory fabricated provider rows");
 
             var claudeProject = Path.Combine(root, ".claude", "projects", "fixture-project");
             var subagentFolder = Path.Combine(claudeProject, "shared", "subagents");
@@ -555,7 +555,7 @@ public static class TrackerChecks
             // Begin reading within a large line: suffixes and unseen turn starts cannot produce rates.
             File.WriteAllBytes(a, [.. Spaces(2_048), .. Lines(Usage(800, 100, "2026-10-04T04:00:04Z"),
                 Codex("task_complete", "2026-10-04T04:00:05Z", """{"turn_id":"unseen","duration_ms":1000}"""))]);
-            var bounded = new TokenTracker(root, () => now, initialTailBytes: 256);
+            var bounded = new TokenTracker(root, () => now, initialTailBytes: 256, environment: _ => null);
             check(bounded.Sample().Where(r => r.Source == TokenSource.Codex).All(r => r.LastOutputTokens == null && r.LastTurnDurationSeconds == null),
                   "Initial bounded tail attributed an unseen turn's output or duration");
 
@@ -569,7 +569,7 @@ public static class TrackerChecks
                 .. Spaces(2_048),
                 .. Lines(J("""{"type":"turn_context","payload":{"model":"fresh-tail-model"}}"""),
                     Codex("task_started", "2026-10-04T04:00:01Z", """{"turn_id":"header-turn"}"""))]);
-            var headerReading = new TokenTracker(headerHome, () => now, initialTailBytes: 512).Sample().FirstOrDefault();
+            var headerReading = new TokenTracker(headerHome, () => now, initialTailBytes: 512, environment: _ => null).Sample().FirstOrDefault();
             check(headerReading?.SessionID == "header-session" && headerReading?.Project == "HeaderProject",
                   "Bounded tail lost session/project metadata from the initial header");
             check(headerReading?.Model == "fresh-tail-model" && headerReading?.LastOutputTokens == null,
@@ -586,7 +586,7 @@ public static class TrackerChecks
                 .. Spaces(4_096),
                 .. Line(Usage(50, 50, "2026-10-04T04:00:03Z"))]);
             var longNow = At("2026-10-04T04:00:08Z");
-            var longTracker = new TokenTracker(longHome, () => longNow, initialTailBytes: 512);
+            var longTracker = new TokenTracker(longHome, () => longNow, initialTailBytes: 512, environment: _ => null);
             var openLong = longTracker.Sample().FirstOrDefault();
             check(openLong?.Model == "long-model" && openLong?.Project == "CurrentProject" && openLong?.Active == true && openLong?.LastOutputTokens == null,
                   "Starting mid-turn lost current model/activity or fabricated a partial turn output");
@@ -621,7 +621,7 @@ public static class TrackerChecks
                     .. usageInTail ? [] : record,
                     .. Spaces(4_096),
                     .. usageInTail ? record : []]);
-                var restored = new TokenTracker(usageHome, () => longNow, initialTailBytes: 512).Sample().FirstOrDefault();
+                var restored = new TokenTracker(usageHome, () => longNow, initialTailBytes: 512, environment: _ => null).Sample().FirstOrDefault();
                 check(restored?.Active == true && restored?.CurrentTurnOutputTokens == 5_300
                       && restored?.CurrentTurnStartedAt == At("2026-10-04T04:00:01Z"),
                       $"Codex usage record ({name}): a turn started outside the tail lost its recorded cumulative output");
@@ -648,7 +648,7 @@ public static class TrackerChecks
                     Assistant("image-1", 300, "2026-10-04T04:00:01Z", "image-a")),
                 .. Spaces(4_096),
                 .. Line(Assistant("image-2", 50, "2026-10-04T04:00:07Z", "image-b"))]);
-            var claudeLong = new TokenTracker(claudeLongHome, () => longNow, initialTailBytes: 512).Sample();
+            var claudeLong = new TokenTracker(claudeLongHome, () => longNow, initialTailBytes: 512, environment: _ => null).Sample();
             check(claudeLong.FirstOrDefault(r => r.SessionID == "image-claude")?.CurrentTurnOutputTokens == 350,
                   "Claude long turn: a human input line over 64 KB (a pasted image) was skipped, so the turn's output read unknown");
             var openClaude = claudeLong.FirstOrDefault(r => r.SessionID == "long-claude");
@@ -665,7 +665,7 @@ public static class TrackerChecks
                 ClaudeReply("f-1", 50, "2026-10-04T04:00:01Z", "f-a", """[{"type":"text"}]""", stop: "end_turn"),
                 J("""{"type":"system","subtype":"informational","uuid":"f-late","timestamp":"2026-10-04T06:00:00Z"}""")));
             var futureNow = At("2026-10-04T04:00:10Z");
-            var futureTracker = new TokenTracker(Path.Combine(root, "future-record"), () => futureNow);
+            var futureTracker = new TokenTracker(Path.Combine(root, "future-record"), () => futureNow, environment: _ => null);
             futureTracker.Sample();
             File.AppendAllBytes(futureFile, Lines(
                 J("""{"type":"user","uuid":"f-human-2","timestamp":"2026-10-04T04:00:20Z","sessionId":"future","message":{"content":[{"type":"text"}]}}"""),
@@ -683,7 +683,7 @@ public static class TrackerChecks
                     J("""{"type":"turn_context","timestamp":"2026-10-04T04:00:00Z","payload":{"model":"aborted-model","turn_id":"aborted-turn"}}"""),
                     Codex("turn_aborted", "2026-10-04T04:00:02Z", """{"turn_id":"aborted-turn"}""")),
                 .. Spaces(4_096)]);
-            var restoredAbort = new TokenTracker(abortedHome, () => longNow, initialTailBytes: 512).Sample().FirstOrDefault();
+            var restoredAbort = new TokenTracker(abortedHome, () => longNow, initialTailBytes: 512, environment: _ => null).Sample().FirstOrDefault();
             check(restoredAbort?.ActivityState == TokenActivityState.Interrupted && restoredAbort?.Active == false
                   && restoredAbort?.CurrentTurnStartedAt == null && restoredAbort?.CurrentTurnOutputTokens == null,
                   "A metadata-restored aborted Codex turn was presented as completed");
@@ -707,7 +707,7 @@ public static class TrackerChecks
                 .. Lines(Usage(100, 100, "2026-10-04T04:00:12Z"),
                     Codex("task_complete", "2026-10-04T04:00:13Z", """{"turn_id":"parent-turn","duration_ms":3000}"""))]);
             var inheritedNow = At("2026-10-04T04:00:18Z");
-            var inheritedTracker = new TokenTracker(inheritedHome, () => inheritedNow, initialTailBytes: 512);
+            var inheritedTracker = new TokenTracker(inheritedHome, () => inheritedNow, initialTailBytes: 512, environment: _ => null);
             check(inheritedTracker.Sample().Count == 0,
                   "Bounded metadata recovery restored inherited parent model, activity, or output in the child");
             File.AppendAllBytes(inheritedFile, Lines(
@@ -726,7 +726,7 @@ public static class TrackerChecks
             var newSessionFolder = Path.Combine(newSessionHome, ".codex", "sessions", "2026", "10", "04");
             Directory.CreateDirectory(newSessionFolder);
             var discoveryNow = longNow;
-            var newSessionTracker = new TokenTracker(newSessionHome, () => discoveryNow);
+            var newSessionTracker = new TokenTracker(newSessionHome, () => discoveryNow, environment: _ => null);
             check(newSessionTracker.Sample().Count == 0, "An empty home fabricated live placeholder sessions");
             var newlyStartedFile = Path.Combine(newSessionFolder, "new.jsonl");
             File.WriteAllBytes(newlyStartedFile, Line(Codex("task_started", "2026-10-04T04:00:10Z", """{"turn_id":"new-session"}""")));
@@ -773,7 +773,7 @@ public static class TrackerChecks
                 Codex("task_started", "2026-10-04T06:54:36Z", """{"turn_id":"child-own"}"""),
                 UsageRecord("child-resp", "child-own", 161, 161, "2026-10-04T06:54:41Z")));
             var forkNow = At("2026-10-04T06:54:45Z");
-            var forkReading = new TokenTracker(forkHome, () => forkNow).Sample().FirstOrDefault();
+            var forkReading = new TokenTracker(forkHome, () => forkNow, environment: _ => null).Sample().FirstOrDefault();
             check(forkReading?.SessionID == childID && forkReading?.ParentSessionID == rootID && forkReading?.IsSubagent == true
                   && forkReading?.Project == "ForkProject",
                   "Forked Codex log: the replayed parent session_meta replaced the child's identity");
@@ -823,7 +823,7 @@ public static class TrackerChecks
                 .. "{\"parentUuid\":\"g-out\",\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"tool_use_id\":\"g-tool\",\"type\":\"tool_result\",\"content\":\""u8.ToArray(),
                 .. Enumerable.Repeat((byte)120, 1_200_000),
                 .. "\"}]},\"uuid\":\"g-result\",\"timestamp\":\"2026-10-04T04:00:02Z\"}\n"u8.ToArray()]);
-            var bigReading = new TokenTracker(bigHome, () => now, initialTailBytes: 4_194_304).Sample().FirstOrDefault();
+            var bigReading = new TokenTracker(bigHome, () => now, initialTailBytes: 4_194_304, environment: _ => null).Sample().FirstOrDefault();
             check(bigReading?.ActivityState == TokenActivityState.Working, "An oversized tool result left its call running");
 
             // Readings carry the new fields: input state, tool category, usage limit, context and duration.
@@ -844,7 +844,7 @@ public static class TrackerChecks
                 Codex("task_started", "2026-10-04T04:00:00Z", """{"turn_id":"f-2"}"""),
                 J("""{"type":"response_item","timestamp":"2026-10-04T04:00:01Z","payload":{"type":"custom_tool_call","call_id":"f-exec","name":"exec","input":"PRIVATE_CMD"}}""")));
             var fieldsNow = At("2026-10-04T06:00:00Z");
-            var fields = new TokenTracker(fieldsHome, () => fieldsNow).Sample();
+            var fields = new TokenTracker(fieldsHome, () => fieldsNow, environment: _ => null).Sample();
             var askReading = fields.FirstOrDefault(r => r.Source == TokenSource.Claude);
             check(askReading?.ActivityState == TokenActivityState.Input && askReading?.Active == true
                   && askReading?.ToolCategory == ToolCategory.Question && askReading?.ToolName == "AskUserQuestion",
@@ -881,7 +881,7 @@ public static class TrackerChecks
                 Usage(100, 100, "2026-10-04T04:00:01Z"),
                 Codex("task_complete", "2026-10-04T04:00:02Z", """{"turn_id":"resumed","duration_ms":2000}""")));
             File.SetLastWriteTimeUtc(resumedFile, now.UtcDateTime);
-            var resumedReading = new TokenTracker(resumedHome, () => now).Sample()[0];
+            var resumedReading = new TokenTracker(resumedHome, () => now, environment: _ => null).Sample()[0];
             check(resumedReading.LastTurnDurationSeconds == 2 && resumedReading.LastOutputTokens == 100,
                   "Codex discovery omitted a resumed old-date file newer than 32 current-day files");
 
@@ -897,7 +897,7 @@ public static class TrackerChecks
                 File.WriteAllBytes(path, Line(record));
                 File.SetLastWriteTimeUtc(path, now.AddSeconds(-(index < 32 ? 60 : index < 35 ? 1_800 : 7_200)).UtcDateTime);
             }
-            var burst = new TokenTracker(Path.Combine(root, "burst"), () => now);
+            var burst = new TokenTracker(Path.Combine(root, "burst"), () => now, environment: _ => null);
             check(burst.Sample().Count == 35, "Cold discovery dropped subagent logs from the last hour past the newest 32, or kept older ones");
             // A write to a log the caps left out opens it without rerunning discovery (the silent new log stays unseen);
             // only a log discovery has not seen reruns it.
@@ -922,7 +922,7 @@ public static class TrackerChecks
             var hintHome = Path.Combine(root, "hints");
             var hintFolder = Path.Combine(hintHome, ".claude", "projects", "p");
             Directory.CreateDirectory(hintFolder);
-            var hintTracker = new TokenTracker(hintHome, () => now, discoveryIntervalSeconds: 3_600);
+            var hintTracker = new TokenTracker(hintHome, () => now, discoveryIntervalSeconds: 3_600, environment: _ => null);
             hintTracker.Sample();
             File.WriteAllBytes(Path.Combine(hintFolder, "late.jsonl"), Line(ClaudeUser("h", "2026-10-04T04:00:00Z", "go", """{"sessionId":"late"}""")));
             var hinted = hintFolder.Replace('/', '\\');
@@ -985,8 +985,8 @@ public static class TrackerChecks
                     Assistant("crlf-1", 400, "2026-10-04T04:00:01Z", "crlf-a")),
                 .. Spaces(4_096),
                 .. Line(Assistant("crlf-2", 50, "2026-10-04T04:00:07Z", "crlf-b"))]));
-            var crlfWhole = new TokenTracker(crlfHome, () => longNow).Sample();
-            var crlfTail = new TokenTracker(crlfHome, () => longNow, initialTailBytes: 512).Sample();
+            var crlfWhole = new TokenTracker(crlfHome, () => longNow, environment: _ => null).Sample();
+            var crlfTail = new TokenTracker(crlfHome, () => longNow, initialTailBytes: 512, environment: _ => null).Sample();
             check(crlfWhole.FirstOrDefault(r => r.SessionID == "crlf-codex") is { LastOutputTokens: 100, LastTurnDurationSeconds: 2, Project: "CrlfProject" }
                   && crlfTail.FirstOrDefault(r => r.SessionID == "crlf-claude") is { Active: true, CurrentTurnOutputTokens: 450 },
                   "Windows: CRLF line ends broke the forward read or the backward turn-start scan");
@@ -995,7 +995,7 @@ public static class TrackerChecks
             var openHome = Path.Combine(root, "open-writer");
             var openFolder = Path.Combine(openHome, ".codex", "sessions", "2026", "10", "04");
             Directory.CreateDirectory(openFolder);
-            var openTracker = new TokenTracker(openHome, () => now);
+            var openTracker = new TokenTracker(openHome, () => now, environment: _ => null);
             using (var writer = new FileStream(Path.Combine(openFolder, "open.jsonl"), FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
             {
                 Append(writer, Codex("task_started", "2026-10-04T04:00:00Z", """{"turn_id":"open"}"""));
@@ -1166,6 +1166,7 @@ public static class TrackerChecks
         }
         CopilotAmpDroidChecks.Run(check);
         ProviderRootChecks.Run(check);
+        EnvironmentTrackingChecks.Run(check);
         GrokChecks.Run(check);
         CursorChecks.Run(check);
         KimiChecks.Run(check);

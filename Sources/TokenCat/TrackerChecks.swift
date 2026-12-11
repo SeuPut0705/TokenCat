@@ -526,7 +526,7 @@ func runTrackerChecks() -> [String] {
         other.append(line(usage(20, 20, "2026-10-04T04:00:01Z")))
         try other.write(to: b)
         let now = ISO8601DateFormatter().date(from: "2026-10-04T04:00:03Z")!
-        let tracker = TokenTracker(homeDirectory: root, now: { now }, discoveryInterval: 0)
+        let tracker = TokenTracker(homeDirectory: root, environment: [:], now: { now }, discoveryInterval: 0)
         let first = tracker.sample()
         check(first.count == 2 && first.allSatisfy { $0.active && $0.lastOutputTokens == nil && $0.lastTurnDurationSeconds == nil },
               "Partial JSONL or simultaneous sessions were combined")
@@ -567,7 +567,7 @@ func runTrackerChecks() -> [String] {
         let switched = tracker.sample().first(where: { $0.sessionID == "session-a" })
         check(switched?.model == "model-a-new" && switched?.lastOutputTokens == 100,
               "Changing the current model reassigned an earlier measurement to the new model")
-        check(TokenTracker(homeDirectory: root.appendingPathComponent("empty"), now: { now }).sample().isEmpty,
+        check(TokenTracker(homeDirectory: root.appendingPathComponent("empty"), environment: [:], now: { now }).sample().isEmpty,
               "An empty log directory fabricated provider rows")
         // A client found by its data folder but without a parser is detected and yields no rows; an override env var moves its root.
         let detectedHome = root.appendingPathComponent("detected")
@@ -651,7 +651,7 @@ func runTrackerChecks() -> [String] {
         large.append(line(usage(800, 100, "2026-10-04T04:00:04Z")))
         large.append(line(codex("task_complete", "2026-10-04T04:00:05Z", ["turn_id": "unseen", "duration_ms": 1_000])))
         try large.write(to: a)
-        let bounded = TokenTracker(homeDirectory: root, now: { now }, initialTailBytes: 256)
+        let bounded = TokenTracker(homeDirectory: root, environment: [:], now: { now }, initialTailBytes: 256)
         check(bounded.sample().filter { $0.source == .codex }.allSatisfy { $0.lastOutputTokens == nil && $0.lastTurnDurationSeconds == nil },
               "Initial bounded tail attributed an unseen turn's output or duration")
 
@@ -666,7 +666,7 @@ func runTrackerChecks() -> [String] {
         header.append(line(["type": "turn_context", "payload": ["model": "fresh-tail-model"]]))
         header.append(line(codex("task_started", "2026-10-04T04:00:01Z", ["turn_id": "header-turn"])))
         try header.write(to: headerFolder.appendingPathComponent("header.jsonl"))
-        let headerReading = TokenTracker(homeDirectory: headerHome, now: { now }, initialTailBytes: 512).sample().first
+        let headerReading = TokenTracker(homeDirectory: headerHome, environment: [:], now: { now }, initialTailBytes: 512).sample().first
         check(headerReading?.sessionID == "header-session" && headerReading?.project == "HeaderProject",
               "Bounded tail lost session/project metadata from the initial header")
         check(headerReading?.model == "fresh-tail-model" && headerReading?.lastOutputTokens == nil,
@@ -686,7 +686,7 @@ func runTrackerChecks() -> [String] {
         longBody.append(line(usage(50, 50, "2026-10-04T04:00:03Z")))
         try longBody.write(to: longFile)
         let longNow = ISO8601DateFormatter().date(from: "2026-10-04T04:00:08Z")!
-        let longTracker = TokenTracker(homeDirectory: longHome, now: { longNow }, initialTailBytes: 512)
+        let longTracker = TokenTracker(homeDirectory: longHome, environment: [:], now: { longNow }, initialTailBytes: 512)
         let openLong = longTracker.sample().first
         check(openLong?.model == "long-model" && openLong?.project == "CurrentProject"
               && openLong?.active == true && openLong?.lastOutputTokens == nil,
@@ -721,7 +721,7 @@ func runTrackerChecks() -> [String] {
             usageBody.append(10)
             if usageInTail { usageBody.append(record) }
             try usageBody.write(to: usageFolder.appendingPathComponent("\(name).jsonl"))
-            let restored = TokenTracker(homeDirectory: usageHome, now: { longNow }, initialTailBytes: 512).sample().first
+            let restored = TokenTracker(homeDirectory: usageHome, environment: [:], now: { longNow }, initialTailBytes: 512).sample().first
             check(restored?.active == true && restored?.currentTurnOutputTokens == 5_300
                   && restored?.currentTurnStartedAt == ISO8601DateFormatter().date(from: "2026-10-04T04:00:01Z"),
                   "Codex usage record (\(name)): a turn started outside the tail lost its recorded cumulative output")
@@ -759,7 +759,7 @@ func runTrackerChecks() -> [String] {
         imageTurn.append(10)
         imageTurn.append(compact(assistant("image-2", 50, "2026-10-04T04:00:07Z", "image-b")))
         try imageTurn.write(to: claudeLongFolder.appendingPathComponent("image.jsonl"))
-        let claudeLong = TokenTracker(homeDirectory: claudeLongHome, now: { longNow }, initialTailBytes: 512).sample()
+        let claudeLong = TokenTracker(homeDirectory: claudeLongHome, environment: [:], now: { longNow }, initialTailBytes: 512).sample()
         check(claudeLong.first(where: { $0.sessionID == "image-claude" })?.currentTurnOutputTokens == 350,
               "Claude long turn: a human input line over 64 KB (a pasted image) was skipped, so the turn's output read unknown")
         let openClaude = claudeLong.first(where: { $0.sessionID == "long-claude" })
@@ -781,7 +781,7 @@ func runTrackerChecks() -> [String] {
         abortedBody.append(Data(repeating: 32, count: 4_096))
         abortedBody.append(10)
         try abortedBody.write(to: abortedFolder.appendingPathComponent("aborted.jsonl"))
-        let restoredAbort = TokenTracker(homeDirectory: abortedHome, now: { longNow }, initialTailBytes: 512).sample().first
+        let restoredAbort = TokenTracker(homeDirectory: abortedHome, environment: [:], now: { longNow }, initialTailBytes: 512).sample().first
         check(restoredAbort?.activityState == .interrupted && restoredAbort?.active == false
               && restoredAbort?.currentTurnStartedAt == nil && restoredAbort?.currentTurnOutputTokens == nil,
               "A metadata-restored aborted Codex turn was presented as completed")
@@ -812,7 +812,7 @@ func runTrackerChecks() -> [String] {
             ["turn_id": "parent-turn", "duration_ms": 3_000])))
         try inheritedBody.write(to: inheritedFile)
         let inheritedNow = ISO8601DateFormatter().date(from: "2026-10-04T04:00:18Z")!
-        let inheritedTracker = TokenTracker(homeDirectory: inheritedHome, now: { inheritedNow }, initialTailBytes: 512)
+        let inheritedTracker = TokenTracker(homeDirectory: inheritedHome, environment: [:], now: { inheritedNow }, initialTailBytes: 512)
         check(inheritedTracker.sample().isEmpty,
               "Bounded metadata recovery restored inherited parent model, activity, or output in the child")
         let inheritedAppend = try FileHandle(forWritingTo: inheritedFile)
@@ -835,7 +835,7 @@ func runTrackerChecks() -> [String] {
         let newSessionFolder = newSessionHome.appendingPathComponent(".codex/sessions/2026/10/04")
         try FileManager.default.createDirectory(at: newSessionFolder, withIntermediateDirectories: true)
         var discoveryNow = longNow
-        let newSessionTracker = TokenTracker(homeDirectory: newSessionHome, now: { discoveryNow })
+        let newSessionTracker = TokenTracker(homeDirectory: newSessionHome, environment: [:], now: { discoveryNow })
         check(newSessionTracker.sample().isEmpty, "An empty home fabricated live placeholder sessions")
         let newlyStartedFile = newSessionFolder.appendingPathComponent("new.jsonl")
         try line(codex("task_started", "2026-10-04T04:00:10Z", ["turn_id": "new-session"])).write(to: newlyStartedFile)
@@ -893,7 +893,7 @@ func runTrackerChecks() -> [String] {
         forkBody.append(line(usageRecord("child-resp", turn: "child-own", output: 161, turnTotal: 161, "2026-10-04T06:54:41Z")))
         try forkBody.write(to: forkFolder.appendingPathComponent("rollout-2026-10-04T06-54-35-\(childID).jsonl"))
         let forkNow = ISO8601DateFormatter().date(from: "2026-10-04T06:54:45Z")!
-        let forkReading = TokenTracker(homeDirectory: forkHome, now: { forkNow }).sample().first
+        let forkReading = TokenTracker(homeDirectory: forkHome, environment: [:], now: { forkNow }).sample().first
         check(forkReading?.sessionID == childID && forkReading?.parentSessionID == rootID && forkReading?.isSubagent == true
               && forkReading?.project == "ForkProject",
               "Forked Codex log: the replayed parent session_meta replaced the child's identity")
@@ -943,7 +943,7 @@ func runTrackerChecks() -> [String] {
         futureBody.append(line(claudeReply("f-2", 5, "2026-10-04T06:00:00Z", "f-b", blocks: [["type": "text"]], stop: "end_turn")))
         try futureBody.write(to: futureLog)
         var futureNow = now
-        let futureTracker = TokenTracker(homeDirectory: root.appendingPathComponent("future-record"), now: { futureNow })
+        let futureTracker = TokenTracker(homeDirectory: root.appendingPathComponent("future-record"), environment: [:], now: { futureNow })
         _ = futureTracker.sample()
         let futureAppend = try FileHandle(forWritingTo: futureLog)
         try futureAppend.seekToEnd()
@@ -967,7 +967,7 @@ func runTrackerChecks() -> [String] {
         bigBody.append(Data(repeating: 120, count: 1_200_000))
         bigBody.append(Data("\"}]},\"uuid\":\"g-result\",\"timestamp\":\"2026-10-04T04:00:02Z\"}\n".utf8))
         try bigBody.write(to: bigFolder.appendingPathComponent("big.jsonl"))
-        let bigReading = TokenTracker(homeDirectory: bigHome, now: { now }, initialTailBytes: 4_194_304).sample().first
+        let bigReading = TokenTracker(homeDirectory: bigHome, environment: [:], now: { now }, initialTailBytes: 4_194_304).sample().first
         check(bigReading?.activityState == .working, "An oversized tool result left its call running")
 
         // Readings carry the new fields: input state, tool category, usage limit, context and duration.
@@ -992,7 +992,7 @@ func runTrackerChecks() -> [String] {
                                "payload": ["type": "custom_tool_call", "call_id": "f-exec", "name": "exec", "input": "PRIVATE_CMD"]]))
         try codexBody.write(to: fieldsCodex.appendingPathComponent("fields.jsonl"))
         let fieldsNow = ISO8601DateFormatter().date(from: "2026-10-04T06:00:00Z")!
-        let fields = TokenTracker(homeDirectory: fieldsHome, now: { fieldsNow }).sample()
+        let fields = TokenTracker(homeDirectory: fieldsHome, environment: [:], now: { fieldsNow }).sample()
         let askReading = fields.first(where: { $0.source == .claude })
         check(askReading?.activityState == .input && askReading?.active == true
               && askReading?.toolCategory == .question && askReading?.toolName == "AskUserQuestion",
@@ -1030,7 +1030,7 @@ func runTrackerChecks() -> [String] {
         let resumedFile = originalDay.appendingPathComponent("resumed.jsonl")
         try resumedMeasurement.write(to: resumedFile)
         try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: resumedFile.path)
-        let resumedReading = TokenTracker(homeDirectory: resumedHome, now: { now }).sample()[0]
+        let resumedReading = TokenTracker(homeDirectory: resumedHome, environment: [:], now: { now }).sample()[0]
         check(resumedReading.lastTurnDurationSeconds == 2 && resumedReading.lastOutputTokens == 100,
               "Codex discovery omitted a resumed old-date file newer than 32 current-day files")
 
@@ -1046,7 +1046,7 @@ func runTrackerChecks() -> [String] {
             let age: TimeInterval = index < 32 ? 60 : index < 35 ? 1_800 : 7_200
             try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-age)], ofItemAtPath: url.path)
         }
-        let burst = TokenTracker(homeDirectory: root.appendingPathComponent("burst"), now: { now })
+        let burst = TokenTracker(homeDirectory: root.appendingPathComponent("burst"), environment: [:], now: { now })
         check(burst.sample().count == 35, "Cold discovery dropped subagent logs from the last hour past the newest 32, or kept older ones")
         // A write to a log the caps left out opens it without rerunning discovery (the silent new log stays unseen);
         // only a log discovery has not seen reruns it.
@@ -1306,6 +1306,7 @@ func runTrackerChecks() -> [String] {
     runLimitAccountChecks(root: root, check: { check($0, $1) })
     runAccountSwitchChecks(root: root, check: { check($0, $1) })
     providerRootChecks { check($0, $1) }
+    environmentTrackingChecks { check($0, $1) }
     grokChecks { check($0, $1) }
     cursorChecks { check($0, $1) }
     kimiChecks { check($0, $1) }

@@ -30,11 +30,16 @@ enum AgentUsageHistory {
     static func databases(home: URL, environment: [String: String]) -> [URL] {
         var seen = Set<String>()
         let piSessions = environment.path("PI_CODING_AGENT_SESSION_DIR")?.standardizedFileURL
-        let roots = TokenProvider.all.first { $0.source == .omp }?.roots(home, environment) ?? []
-        let folders = roots.map { root -> URL in
+        let ompProvider = TokenProvider.all.first { $0.source == .omp }
+        let roots = ompProvider?.roots(home, environment) ?? []
+        var folders = roots.map { root -> URL in
             root.standardizedFileURL == piSessions
                 ? environment.path("PI_CODING_AGENT_DIR") ?? home.appendingPathComponent(".pi/agent") : root.deletingLastPathComponent()
         } + [home.appendingPathComponent(".omp/agent"), home.appendingPathComponent(".pi/agent")]
+        for extra in EnvironmentResolver.extraHomes(primaryHome: home, environment: environment) {
+            folders += (ompProvider?.roots(extra, [:]) ?? []).map { $0.deletingLastPathComponent() }
+                + [extra.appendingPathComponent(".omp/agent"), extra.appendingPathComponent(".pi/agent")]
+        }
         return folders.map { $0.appendingPathComponent("agent.db") }.filter { seen.insert($0.standardizedFileURL.path).inserted }
     }
 
@@ -102,7 +107,7 @@ enum AgentUsageHistory {
 final class AgentUsageHistoryReader {
     private var databases: [URL]
     private let home: URL
-    private let environment: [String: String]
+    private var environment: [String: String]
     private var rootsCheckedAt: TimeInterval
     static let rootsInterval: TimeInterval = 5
     private let accounts: LimitAccountReader
@@ -110,13 +115,18 @@ final class AgentUsageHistoryReader {
 
     /// `accounts` may be shared with the tracker (same home and environment); its refresh is stat-gated, so calling it
     /// again here costs a few stats.
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser, environment: [String: String] = ProcessInfo.processInfo.environment,
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser, environment: [String: String] = EnvironmentResolver.current(),
          accounts: LimitAccountReader? = nil) {
         databases = AgentUsageHistory.databases(home: home, environment: environment)
         self.home = home
         self.environment = environment
         rootsCheckedAt = ProcessInfo.processInfo.systemUptime
         self.accounts = accounts ?? LimitAccountReader(home: home, environment: environment)
+    }
+
+    func updateEnvironment(_ next: [String: String]) {
+        environment = next
+        rootsCheckedAt = -.greatestFiniteMagnitude
     }
 
     func read(uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> AgentUsageHistory.Limits {

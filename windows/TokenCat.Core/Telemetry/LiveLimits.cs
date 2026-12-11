@@ -33,8 +33,8 @@ public sealed class LiveLimits(string home, string version, HttpMessageHandler? 
     static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     public static readonly Uri ClaudeEndpoint = new("https://api.anthropic.com/api/oauth/usage");
 
-    readonly Func<string, string?> environment = env ?? Environment.GetEnvironmentVariable;
-    readonly LimitAccountReader accountReader = accounts ?? new(home, env ?? Environment.GetEnvironmentVariable);
+    readonly Func<string, string?> environment = env ?? EnvironmentResolver.Lookup;
+    readonly LimitAccountReader accountReader = accounts ?? new(home, env ?? EnvironmentResolver.Lookup);
     readonly object accountGate = new();
     // No cookies, credentials or redirects: the bearer token goes to api.anthropic.com only.
     readonly HttpClient http = new(handler ?? Handler()) { Timeout = Timeout, MaxResponseContentBufferSize = 1 << 20 };
@@ -70,21 +70,22 @@ public sealed class LiveLimits(string home, string version, HttpMessageHandler? 
             accountReader.Refresh();
             defaultCodex = accountReader.DefaultAccount(TokenSource.Codex);
         }
-        if (slot.Account != defaultCodex || FindCodex() is not { } executable)
+        if (slot.Account != defaultCodex || FindCodex(environment) is not { } executable)
             return new() { Slot = slot };
-        var result = await ReadCodex(executable, version, Timeout, token).ConfigureAwait(false);
+        var result = await ReadCodex(executable, version, Timeout, token, environment).ConfigureAwait(false);
         return result with { Slot = slot, Codex = result.Codex?.Select(value => value with { Account = slot.Account }).ToArray() };
     }
 
     // MARK: Codex
 
-    /// `codex` on PATH (Windows: codex.exe, then npm's codex.cmd shim), then npm's global folder. A Windows GUI process inherits
-    /// the user's PATH.
-    public static string? FindCodex()
+    /// `codex` on PATH (Windows: codex.exe, then npm's codex.cmd shim), then npm's global folder. Uses the live environment
+    /// lookup so a PATH updated after login is found without restarting TokenCat.
+    public static string? FindCodex(Func<string, string?>? env = null)
     {
         var windows = OperatingSystem.IsWindows();
         string[] names = windows ? ["codex.exe", "codex.cmd"] : ["codex"];
-        var folders = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries).ToList();
+        var lookup = env ?? EnvironmentResolver.Lookup;
+        var folders = (lookup("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries).ToList();
         if (windows) folders.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"));
         return folders.SelectMany(folder => names.Select(name => Path.Combine(folder.Trim('"'), name))).FirstOrDefault(File.Exists);
     }
@@ -92,19 +93,20 @@ public sealed class LiveLimits(string home, string version, HttpMessageHandler? 
     /// Spawned per poll (the server holds about 120 MB) and always ended: stdin closes when done (it exits on EOF), and the whole
     /// process tree (cmd → node → codex for the npm shim) is killed after `timeout` or when it doesn't exit within 2 s.
     /// Notifications and server requests are skipped; only a response carries an `id` without a `method`.
-    public static async Task<LiveLimitResult> ReadCodex(string executable, string version, TimeSpan timeout, CancellationToken token)
+    public static async Task<LiveLimitResult> ReadCodex(string executable, string version, TimeSpan timeout, CancellationToken token,
+        Func<string, string?>? env = null)
     {
         var utf8 = new UTF8Encoding(false);
-        using var process = new Process
+        var startInfo = new ProcessStartInfo(executable, "app-server")
         {
-            StartInfo = new ProcessStartInfo(executable, "app-server")
-            {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                StandardInputEncoding = utf8, StandardOutputEncoding = utf8, StandardErrorEncoding = utf8,
-                // Not TokenCat's own folder (System32 when started at login): no project config is picked up.
-                WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            },
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardInputEncoding = utf8, StandardOutputEncoding = utf8, StandardErrorEncoding = utf8,
+            // Not TokenCat's own folder (System32 when started at login): no project config is picked up.
+            WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         };
+        if ((env ?? EnvironmentResolver.Lookup)("CODEX_HOME") is { Length: > 0 } codexHome)
+            startInfo.Environment["CODEX_HOME"] = codexHome;
+        using var process = new Process { StartInfo = startInfo };
         try { process.Start(); }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException) { return new(Failed: true); }
         // Read and dropped, so a chatty stderr can't fill its pipe and stall the server.

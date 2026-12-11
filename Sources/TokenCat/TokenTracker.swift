@@ -5,7 +5,7 @@ import CoreFoundation
 /// Which clients and logs it reads comes from the provider registry (`TokenProvider.all`).
 final class TokenTracker {
     private let home: URL
-    private let environment: [String: String]
+    private var environment: [String: String]
     private let providers: [TokenProvider]
     private let clock: () -> Date
     let accountReader: LimitAccountReader
@@ -35,17 +35,22 @@ final class TokenTracker {
     /// directly (it is now the newest), instead of rerunning discovery on each file event.
     private var known = Set<String>()
     private let manager = FileManager.default
-    /// Each read client's root prefixes as given, under the real home and with the root's symlinks resolved: FSEvents and
-    /// listings name real paths (/private/var for a temporary home, a symlinked ~/.codex by its target).
-    private let logRoots: [(prefixes: [String], source: TokenSource, format: TokenLogFormat)]
-    /// `TokenClientRoots` of read clients, with prefixes like `logRoots`: rows under them are another product's.
-    private let clientRoots: [(prefixes: [String], name: String)]
+    /// Immutable snapshot of provider/clone root prefixes and OpenCode DB overrides, rebuilt dynamically on root refresh
+    /// and guarded by `rootLock` so `LogWatcher` callbacks read it safely from any queue.
+    private struct RootSnapshot {
+        let logRoots: [(prefixes: [String], source: TokenSource, format: TokenLogFormat)]
+        let clientRoots: [(prefixes: [String], name: String)]
+        let openCodeOverrides: [(path: String, app: OpenCodeApp)]
+        let extraHomes: [URL]
+    }
+    private let rootLock = NSLock()
+    private var rootSnapshot = RootSnapshot(logRoots: [], clientRoots: [], openCodeOverrides: [], extraHomes: [])
     /// Readers kept past the discovery caps by `isRecent`, most recently active first.
     static let retentionLimit = 256
     static let recentOutputWindow: TimeInterval = 600
 
     init(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
-         environment: [String: String] = ProcessInfo.processInfo.environment,
+         environment: [String: String] = EnvironmentResolver.current(),
          providers: [TokenProvider] = TokenProvider.all,
          now: @escaping () -> Date = Date.init,
          initialTailBytes: Int = 1_048_576,
@@ -54,38 +59,71 @@ final class TokenTracker {
         self.environment = environment
         self.providers = providers
         accountReader = LimitAccountReader(home: homeDirectory, environment: environment)
+        clock = now
+        self.initialTailBytes = max(128, initialTailBytes)
+        self.discoveryInterval = discoveryInterval
+        refreshRoots()
+    }
+
+    private func currentSnapshot() -> RootSnapshot {
+        rootLock.lock()
+        defer { rootLock.unlock() }
+        return rootSnapshot
+    }
+
+    /// Recomputes watched provider prefixes, clone prefixes and env-derived DB overrides so newly created profiles,
+    /// editors, symlinks and environment updates take effect immediately without restart.
+    func refreshRoots() {
         func real(_ path: String) -> String? {
             guard let resolved = realpath(path, nil) else { return nil }
             defer { free(resolved) }
             return String(cString: resolved)
         }
-        let realHome = real(homeDirectory.path).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let env = environment
+        let extras = EnvironmentResolver.extraHomes(primaryHome: home, environment: env)
+        let realHome = real(home.path).map { URL(fileURLWithPath: $0, isDirectory: true) }
         func prefixes(_ roots: (URL, [String: String]) -> [URL]) -> [String] {
-            let given = roots(homeDirectory, environment).map(\.path)
-            let paths = given + (realHome.map { roots($0, environment).map(\.path) } ?? []) + given.compactMap(real)
+            var given = roots(home, env).map(\.path)
+            for extra in extras { given += roots(extra, [:]).map(\.path) }
+            let paths = given + (realHome.map { roots($0, env).map(\.path) } ?? []) + given.compactMap(real)
             return Array(Set(paths.map { $0 + "/" }))
         }
-        logRoots = providers.compactMap { provider in provider.format.map { (prefixes(provider.roots), provider.source, $0) } }
+        let logRoots = providers.compactMap { provider in provider.format.map { (prefixes(provider.roots), provider.source, $0) } }
         let read = Set(providers.filter { $0.format != nil }.map(\.source))
-        clientRoots = TokenClientRoots.all.filter { read.contains($0.source) }.map { (prefixes($0.roots), $0.clientName) }
-        clock = now
-        self.initialTailBytes = max(128, initialTailBytes)
-        self.discoveryInterval = discoveryInterval
+        let clientRoots = TokenClientRoots.all.filter { read.contains($0.source) }.map { (prefixes($0.roots), $0.clientName) }
+        let overrides = OpenCodeApp.overrides(home: home, environment: env)
+        let next = RootSnapshot(logRoots: logRoots, clientRoots: clientRoots, openCodeOverrides: overrides, extraHomes: extras)
+        rootLock.lock()
+        rootSnapshot = next
+        rootLock.unlock()
+    }
+
+    /// Updates the tracker's environment (for example after the async login-shell probe completes) and refreshes roots.
+    func updateEnvironment(_ next: [String: String]) {
+        environment = next
+        accountReader.updateEnvironment(next)
+        refreshRoots()
+        lastDiscovery = nil
     }
 
     /// Candidate roots of every client with a parser; the watcher and the folder check keep the existing ones.
     var watchedDirectories: [URL] {
-        providers.filter { $0.format != nil }.flatMap { $0.roots(home, environment) }
+        let extras = EnvironmentResolver.extraHomes(primaryHome: home, environment: environment)
+        var seen = Set<String>()
+        return providers.filter { $0.format != nil }
+            .flatMap { $0.allRoots(home: home, environment: environment, extraHomes: extras) }
+            .filter { seen.insert($0.standardizedFileURL.path).inserted }
     }
 
     /// Clients whose data folder exists, read or not. Touches only the file system, never tracker state.
     func detectedSources() -> Set<TokenSource> {
-        Set(providers.filter { !$0.existingRoots(home: home, environment: environment).isEmpty }.map(\.source))
+        let extras = EnvironmentResolver.extraHomes(primaryHome: home, environment: environment)
+        return Set(providers.filter { !$0.existingRoots(home: home, environment: environment, extraHomes: extras).isEmpty }.map(\.source))
     }
 
     /// Whether a changed path is a log of the client whose root holds it (a Claude subagent journal is not a Codex log).
-    /// Uses only immutable state, so any thread may ask.
-    func isLog(_ path: String) -> Bool { logRoot(of: path) != nil }
+    /// Uses only the latest immutable snapshot, so any thread may ask.
+    func isLog(_ path: String) -> Bool { logRoot(of: path, in: currentSnapshot()) != nil }
 
     /// Whether a file event should wake a sample: a log, or the `-wal` journal of a database log (OpenCode writes its
     /// changes there until a checkpoint). Other files under the watched roots wait for the adaptive tick. Any thread may ask.
@@ -93,25 +131,42 @@ final class TokenTracker {
         isLog(path) || (path.hasSuffix("-wal") && isLog(String(path.dropLast(4))))
     }
 
-    private func logRoot(of path: String) -> (prefixes: [String], source: TokenSource, format: TokenLogFormat)? {
-        logRoots.first { root in root.prefixes.contains(where: path.hasPrefix) && root.format.isLog(path) }
+    private func logRoot(of path: String, in snap: RootSnapshot) -> (prefixes: [String], source: TokenSource, format: TokenLogFormat)? {
+        snap.logRoots.first { root in
+            guard root.prefixes.contains(where: path.hasPrefix) else { return false }
+            switch root.source {
+            case .hermes: return HermesLog.isDatabase(path, inRootPrefixes: root.prefixes)
+            case .opencode: return OpenCodeLog.isDatabase(path, overrides: snap.openCodeOverrides)
+            default: return root.format.isLog(path)
+            }
+        }
     }
 
     /// File-system events name changed paths. A log discovery has not seen triggers discovery on the next sample; one it
     /// listed but the caps left out is opened now, so the periodic rescan only catches what events missed.
     func noteChanged(paths: [String]) {
+        let snap = currentSnapshot()
         for path in paths where files[path] == nil {
-            guard let root = logRoot(of: path) else { continue }
-            if known.contains(path) { files[path] = entry(path, root.source, root.format.open(URL(fileURLWithPath: path))) } else { lastDiscovery = nil }
+            guard let root = logRoot(of: path, in: snap) else { continue }
+            if known.contains(path) { files[path] = entry(path, root.source, openReader(path, root.source, root.format, snap), snap) }
+            else { lastDiscovery = nil }
         }
     }
 
+    private func openReader(_ path: String, _ source: TokenSource, _ format: TokenLogFormat, _ snap: RootSnapshot) -> TokenLogReader {
+        let url = URL(fileURLWithPath: path)
+        if source == .opencode {
+            return OpenCodeLog(url: url, clientName: OpenCodeApp.of(path, overrides: snap.openCodeOverrides)?.client)
+        }
+        return format.open(url)
+    }
+
     /// What a tracked log's readings need besides its reader; fixed for the path, so worked out once.
-    private func entry(_ path: String, _ source: TokenSource, _ reader: TokenLogReader) -> TrackedLog {
+    private func entry(_ path: String, _ source: TokenSource, _ reader: TokenLogReader, _ snap: RootSnapshot) -> TrackedLog {
         let prefix = home.path + "/"
         let relative = path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
         return TrackedLog(source: source, reader: reader, id: "\(source.rawValue):\(relative)",
-                          client: clientRoots.first(where: { $0.prefixes.contains(where: path.hasPrefix) })?.name)
+                          client: snap.clientRoots.first(where: { $0.prefixes.contains(where: path.hasPrefix) })?.name)
     }
 
     /// Runs discovery on the next sample: a client folder appeared, and logs written before it was watched sent no event.
@@ -174,15 +229,17 @@ final class TokenTracker {
     }
 
     private func discover(now: Date) {
-        let discovery = TokenDiscovery(now: now)
+        refreshRoots()
+        let snap = currentSnapshot()
+        let discovery = TokenDiscovery(now: now, openCodeOverrides: snap.openCodeOverrides)
         var retained = Set<String>()
         for provider in providers {
             guard let format = provider.format else { continue }
-            let roots = provider.existingRoots(home: home, environment: environment)
+            let roots = provider.existingRoots(home: home, environment: environment, extraHomes: snap.extraHomes)
             guard !roots.isEmpty else { continue }
             for url in format.files(roots, discovery) {
                 retained.insert(url.path)
-                if files[url.path] == nil { files[url.path] = entry(url.path, provider.source, format.open(url)) }
+                if files[url.path] == nil { files[url.path] = entry(url.path, provider.source, openReader(url.path, provider.source, format, snap), snap) }
             }
         }
         known = discovery.known
@@ -228,7 +285,7 @@ extension TokenLogFormat {
             let entries = discovery.children(directory)
             var found = entries.filter { $0.pathExtension == "jsonl" && $0.lastPathComponent.hasPrefix("agent-") }
             if remainingDepth > 0 {
-                for child in entries where child.pathExtension.isEmpty {
+                for child in entries where discovery.isFolder(child) {
                     found.append(contentsOf: subagentFiles(in: child, remainingDepth: remainingDepth - 1))
                 }
             }
@@ -241,7 +298,7 @@ extension TokenLogFormat {
             if entry.pathExtension == "jsonl" { main.append(entry); continue }
             let entries = discovery.children(entry)
             main.append(contentsOf: entries.filter { $0.pathExtension == "jsonl" })
-            for session in entries where session.pathExtension.isEmpty {
+            for session in entries where discovery.isFolder(session) {
                 subagents.append(contentsOf: subagentFiles(in: session.appendingPathComponent("subagents"), remainingDepth: 2))
             }
         }

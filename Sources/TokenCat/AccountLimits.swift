@@ -86,7 +86,7 @@ final class LimitAccountReader {
         var switchedAt: Date?
     }
     private let home: URL
-    private let environment: [String: String]
+    private var environment: [String: String]
     private var roots: [Root] = []
     private var clones: [(source: TokenSource, prefixes: [String])] = []
     /// When `roots` were last listed (system uptime). They follow the environment and the omp profile folders, which change
@@ -108,26 +108,34 @@ final class LimitAccountReader {
     private(set) var defaultClaudeOrganizationID: String?
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
-         environment: [String: String] = ProcessInfo.processInfo.environment) {
+         environment: [String: String] = EnvironmentResolver.current()) {
         self.home = home
         self.environment = environment
+    }
+
+    func updateEnvironment(_ next: [String: String]) {
+        environment = next
+        defaultClaudeConfigURL = nil
+        rootsListedAt = nil
+        resolved = false
     }
 
     private static func prefixes(_ url: URL) -> [String] {
         Array(Set([url.standardizedFileURL.path, url.resolvingSymlinksInPath().standardizedFileURL.path])).map { $0 + "/" }
     }
-    private func claudeConfig(_ directory: URL) -> URL {
-        directory.standardizedFileURL == home.appendingPathComponent(".claude").standardizedFileURL
-            ? home.appendingPathComponent(".claude.json") : directory.appendingPathComponent(".claude.json")
+    private func claudeConfig(_ directory: URL, baseHome: URL? = nil) -> URL {
+        let base = baseHome ?? home
+        return directory.standardizedFileURL == base.appendingPathComponent(".claude").standardizedFileURL
+            ? base.appendingPathComponent(".claude.json") : directory.appendingPathComponent(".claude.json")
     }
     private var defaultClaudeConfig: URL {
         if let defaultClaudeConfigURL { return defaultClaudeConfigURL }
-        let url = environment.paths("CLAUDE_CONFIG_DIR").first.map(claudeConfig) ?? home.appendingPathComponent(".claude.json")
+        let url = environment.paths("CLAUDE_CONFIG_DIR").first.map { claudeConfig($0) } ?? home.appendingPathComponent(".claude.json")
         defaultClaudeConfigURL = url
         return url
     }
     private var defaultCodexConfig: URL {
-        (environment.path("CODEX_HOME") ?? home.appendingPathComponent(".codex")).appendingPathComponent("auth.json")
+        (environment.paths("CODEX_HOME").first ?? home.appendingPathComponent(".codex")).appendingPathComponent("auth.json")
     }
 
     func refresh(now: Date = Date()) {
@@ -215,21 +223,32 @@ final class LimitAccountReader {
         func root(_ prefixes: [String], _ source: TokenSource, _ metadata: URL) -> Root {
             Root(prefixes: prefixes, source: source, metadata: metadata, key: metadata.standardizedFileURL)
         }
+        let extras = EnvironmentResolver.extraHomes(primaryHome: home, environment: environment)
         roots = TokenProvider.claudeConfigDirectories(home, environment).map {
             root(Self.prefixes($0.appendingPathComponent("projects")), .claude, claudeConfig($0))
         }
-        roots += [environment.path("CODEX_HOME"), home.appendingPathComponent(".codex")].compactMap { $0 }.map {
+        roots += (environment.paths("CODEX_HOME") + [home.appendingPathComponent(".codex")]).map {
             root(Self.prefixes($0.appendingPathComponent("sessions")), .codex, $0.appendingPathComponent("auth.json"))
         }
-        let ompRoots = TokenProvider.all.first { $0.source == .omp }?.roots(home, environment) ?? []
+        let ompProvider = TokenProvider.all.first { $0.source == .omp }
+        let ompRoots = ompProvider?.roots(home, environment) ?? []
         let piSessionRoot = environment.path("PI_CODING_AGENT_SESSION_DIR")
         roots += ompRoots.map {
             let agent = $0.standardizedFileURL == piSessionRoot?.standardizedFileURL
                 ? (environment.path("PI_CODING_AGENT_DIR") ?? home.appendingPathComponent(".pi/agent")) : $0.deletingLastPathComponent()
             return root(Self.prefixes($0), .omp, agent.appendingPathComponent("agent.db"))
         }
+        for extra in extras {
+            roots += TokenProvider.claudeConfigDirectories(extra, [:]).map {
+                root(Self.prefixes($0.appendingPathComponent("projects")), .claude, claudeConfig($0, baseHome: extra))
+            }
+            roots.append(root(Self.prefixes(extra.appendingPathComponent(".codex/sessions")), .codex, extra.appendingPathComponent(".codex/auth.json")))
+            roots += (ompProvider?.roots(extra, [:]) ?? []).map {
+                root(Self.prefixes($0), .omp, $0.deletingLastPathComponent().appendingPathComponent("agent.db"))
+            }
+        }
         clones = TokenClientRoots.all.filter { $0.source != .omp }.flatMap { client in
-            client.roots(home, environment).map { (client.source, Self.prefixes($0)) }
+            (client.roots(home, environment) + extras.flatMap { client.roots($0, [:]) }).map { (client.source, Self.prefixes($0)) }
         }
         rootIndex = [:]
         // Switch observations of a root that is no longer listed (a removed profile) are dropped with it.

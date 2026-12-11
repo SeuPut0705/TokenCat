@@ -16,6 +16,8 @@ public sealed class TokenTracker
     readonly Func<string, string?> environment;
     readonly IReadOnlyList<TokenProvider> providers;
     readonly Func<DateTimeOffset> clock;
+    readonly Func<IReadOnlyList<string>>? extraHomesProvider;
+    readonly Func<string, bool>? pathAccessible;
     public LimitAccountReader AccountReader { get; }
     readonly int initialTailBytes;
     readonly double discoveryInterval;
@@ -23,7 +25,7 @@ public sealed class TokenTracker
     /// A tracked log: its reader, its row id ("<source>:<path relative to home>") and the clone client whose root holds it.
     /// Both are fixed by the path, so they are computed when the reader opens, not on every sample.
     sealed record Tracked(TokenSource Source, ITokenLogReader Reader, string Id, string? Client);
-    Dictionary<string, Tracked> files = new(StringComparer.Ordinal);
+    Dictionary<string, Tracked> files = new(LimitAccountReader.PathComparer);
     readonly record struct LogAccountKey(string Id, string? SessionID);
     /// `Path`: the log the row came from; a pin is dropped when discovery drops that log's reader.
     sealed record PinnedLogAccount(LimitAccount Account, DateTimeOffset? LimitsNotBefore, string Path);
@@ -31,56 +33,117 @@ public sealed class TokenTracker
     readonly List<CodexThreadNames> refreshedIndexes = [];
     /// Every log the last discovery listed, inside the caps or not: a write to one the caps left out opens its reader
     /// directly (it is now the newest), instead of rerunning discovery on each file event.
-    HashSet<string> known = new(StringComparer.Ordinal);
-    /// Each read client's root prefixes, `/`-separated with a trailing `/`, computed once: file events may name thousands of paths.
-    readonly (string[] Prefixes, TokenSource Source, TokenLogFormat Format)[] logRoots;
-    /// `TokenClientRoots` of read clients, with prefixes like `logRoots`: rows under them are another product's.
-    readonly (string[] Prefixes, string Name)[] clientRoots;
+    HashSet<string> known = new(LimitAccountReader.PathComparer);
+    /// Immutable snapshot of provider/clone root prefixes and OpenCode DB overrides, rebuilt dynamically on root refresh
+    /// and swapped atomically so `LogWatcher` threads read it lock-free.
+    sealed record RootSnapshot(
+        (string[] Prefixes, TokenSource Source, TokenLogFormat Format)[] LogRoots,
+        (string[] Prefixes, string Name)[] ClientRoots,
+        IReadOnlyList<(string Path, OpenCodeApp App)> OpenCodeOverrides,
+        IReadOnlyList<string> ExtraHomes);
+    volatile RootSnapshot snapshot = new([], [], [], []);
 
     public TokenTracker(string home, Func<DateTimeOffset>? now = null, int initialTailBytes = 1_048_576, double discoveryIntervalSeconds = 60,
-        Func<string, string?>? environment = null, IReadOnlyList<TokenProvider>? providers = null)
+        Func<string, string?>? environment = null, IReadOnlyList<TokenProvider>? providers = null,
+        Func<IReadOnlyList<string>>? extraHomes = null, Func<string, bool>? pathAccessible = null)
     {
         this.home = Path.TrimEndingDirectorySeparator(Path.GetFullPath(home));
-        this.environment = environment ?? Environment.GetEnvironmentVariable;
+        this.environment = environment ?? EnvironmentResolver.Lookup;
         this.providers = providers ?? TokenProvider.All;
-        AccountReader = new LimitAccountReader(this.home, this.environment);
+        extraHomesProvider = extraHomes;
+        this.pathAccessible = pathAccessible;
+        AccountReader = new LimitAccountReader(this.home, this.environment, CurrentExtraHomes);
         clock = now ?? (() => DateTimeOffset.UtcNow);
         this.initialTailBytes = Math.Max(128, initialTailBytes);
         discoveryInterval = discoveryIntervalSeconds;
-        var realHome = LimitAccountReader.RealPath(this.home);
-        string[] Prefixes(Func<string, Func<string, string?>, IReadOnlyList<string>> roots) =>
-            [.. roots(this.home, this.environment).Concat(roots(realHome, this.environment))
-                .SelectMany(LimitAccountReader.Prefixes).Distinct(LimitAccountReader.PathComparer)];
-        logRoots = [.. this.providers.Where(provider => provider.Format is not null).Select(provider => (
-            Prefixes(provider.Roots), provider.Source, provider.Format!))];
-        var read = this.providers.Where(provider => provider.Format is not null).Select(provider => provider.Source).ToHashSet();
-        clientRoots = [.. TokenClientRoots.All.Where(clone => read.Contains(clone.Source))
-            .Select(clone => (Prefixes(clone.Roots), clone.ClientName))];
+        RefreshRoots();
+    }
+
+    internal IReadOnlyList<string> CurrentExtraHomes()
+    {
+        var seen = new HashSet<string>(LimitAccountReader.PathComparer) { home };
+        var result = new List<string>();
+        void Add(IEnumerable<string> items)
+        {
+            foreach (var item in items)
+            {
+                if (string.IsNullOrWhiteSpace(item)) continue;
+                string normalized;
+                try { normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(item)); }
+                catch (Exception) { continue; }
+                if (seen.Add(normalized)) result.Add(normalized);
+            }
+        }
+        Add(EnvironmentResolver.ExtraHomes(home, environment));
+        if (extraHomesProvider is not null) Add(extraHomesProvider());
+        return result;
+    }
+
+    /// Recomputes watched provider prefixes, clone prefixes and env-derived DB overrides so newly created profiles,
+    /// editors, symlinks, environment changes and running WSL distros take effect immediately without restart.
+    public void RefreshRoots()
+    {
+        var extras = CurrentExtraHomes();
+        var realHome = LimitAccountReader.RealPath(home);
+        string[] Prefixes(Func<string, Func<string, string?>, IReadOnlyList<string>> roots, bool includeExtras = true)
+        {
+            var all = roots(home, environment).Concat(roots(realHome, environment));
+            if (includeExtras)
+                foreach (var extra in extras) all = all.Concat(roots(extra, _ => null));
+            return [.. all.SelectMany(LimitAccountReader.Prefixes).Distinct(LimitAccountReader.PathComparer)];
+        }
+        var logRoots = providers.Where(provider => provider.Format is not null).Select(provider => (
+            provider.AllRoots(home, environment, extras).Concat(provider.AllRoots(realHome, environment))
+                .SelectMany(LimitAccountReader.Prefixes).Distinct(LimitAccountReader.PathComparer).ToArray(),
+            provider.Source, provider.Format!)).ToArray();
+        var read = providers.Where(provider => provider.Format is not null).Select(provider => provider.Source).ToHashSet();
+        var clientRoots = TokenClientRoots.All.Where(clone => read.Contains(clone.Source))
+            .Select(clone => (Prefixes(clone.Roots), clone.ClientName)).ToArray();
+        var overrides = OpenCodeApp.OverridesFor(home, environment);
+        snapshot = new(logRoots, clientRoots, overrides, extras);
     }
 
     /// Candidate roots of every client with a parser, for `LogWatcher`; the watcher and the folder check keep the existing ones.
-    public IReadOnlyList<string> WatchedDirectories =>
-        [.. providers.Where(provider => provider.Format is not null).SelectMany(provider => provider.Roots(home, environment))];
+    public IReadOnlyList<string> WatchedDirectories
+    {
+        get
+        {
+            var extras = CurrentExtraHomes();
+            var seen = new HashSet<string>(LimitAccountReader.PathComparer);
+            return [.. providers.Where(provider => provider.Format is not null)
+                .SelectMany(provider => provider.AllRoots(home, environment, extras)).Where(seen.Add)];
+        }
+    }
 
     /// Clients whose data folder exists, read or not. Touches only the file system, never tracker state.
-    public IReadOnlySet<TokenSource> DetectedSources() =>
-        providers.Where(provider => provider.ExistingRoots(home, environment).Count > 0).Select(provider => provider.Source).ToHashSet();
+    public IReadOnlySet<TokenSource> DetectedSources()
+    {
+        var extras = CurrentExtraHomes();
+        return providers.Where(provider => provider.ExistingRoots(home, environment, extras).Count > 0)
+            .Select(provider => provider.Source).ToHashSet();
+    }
 
     /// Whether a changed path is a log some client's format would list: under one of that client's roots (Windows paths are
     /// matched with `/`, case-insensitively) and accepted by its `IsLog`. A Claude workflow journal is then never a Codex log.
-    /// Uses only immutable state, so any thread may ask.
-    public bool IsLog(string path) => LogRoot(path) is not null;
+    /// Uses only the latest immutable snapshot, so any thread may ask.
+    public bool IsLog(string path) => LogRoot(path, snapshot) is not null;
 
     /// Whether a file event should wake a sample: a log, or the `-wal` journal of a database log (OpenCode writes its changes
     /// there until a checkpoint). Other files under the watched roots wait for the 1 s tick. Any thread may ask.
     public bool WakesSampling(string path) =>
         IsLog(path) || (path.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) && IsLog(path[..^4]));
 
-    (string[] Prefixes, TokenSource Source, TokenLogFormat Format)? LogRoot(string path)
+    static (string[] Prefixes, TokenSource Source, TokenLogFormat Format)? LogRoot(string path, RootSnapshot snap)
     {
         var normalized = path.Replace('\\', '/');
-        foreach (var root in logRoots)
-            if (root.Format.IsLog(path) && root.Prefixes.Any(prefix => normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))) return root;
+        foreach (var root in snap.LogRoots)
+        {
+            if (!root.Prefixes.Any(prefix => normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))) continue;
+            var matches = root.Source == TokenSource.Hermes ? HermesLog.IsDatabase(path, root.Prefixes)
+                : root.Source == TokenSource.OpenCode ? OpenCodeLog.IsDatabase(path, snap.OpenCodeOverrides)
+                : root.Format.IsLog(path);
+            if (matches) return root;
+        }
         return null;
     }
 
@@ -88,12 +151,20 @@ public sealed class TokenTracker
     /// but the caps left out is opened now, so the periodic rescan only catches what events missed.
     public void NoteChanged(IEnumerable<string> paths)
     {
-        foreach (var path in paths)
+        var snap = snapshot;
+        foreach (var raw in paths)
         {
-            if (files.ContainsKey(path) || LogRoot(path) is not { } root) continue;
-            if (known.Contains(path)) files[path] = Track(path, root.Source, root.Format);
+            var path = NormalizePath(raw);
+            if (files.ContainsKey(path) || LogRoot(path, snap) is not { } root) continue;
+            if (known.Contains(path)) files[path] = Track(path, root.Source, root.Format, snap);
             else lastDiscovery = null;
         }
+    }
+
+    static string NormalizePath(string path)
+    {
+        try { return Path.GetFullPath(path); }
+        catch (Exception) { return path; }
     }
 
     /// Runs discovery on the next sample: a client folder appeared, and logs written before it was watched raised no event.
@@ -104,13 +175,17 @@ public sealed class TokenTracker
     /// Account pins held for rows of tracked logs (C4a's bound).
     internal int PinnedAccountCount => pinnedLogAccounts.Count;
 
-    Tracked Track(string path, TokenSource source, TokenLogFormat format)
+    Tracked Track(string path, TokenSource source, TokenLogFormat format, RootSnapshot snap)
     {
-        var relative = path.Length > home.Length + 1 && path.StartsWith(home, StringComparison.Ordinal) && path[home.Length] is '/' or '\\'
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var relative = path.Length > home.Length + 1 && path.StartsWith(home, comparison) && path[home.Length] is '/' or '\\'
             ? path[(home.Length + 1)..] : path;
         var normalized = path.Replace('\\', '/');
-        var client = clientRoots.FirstOrDefault(root => root.Prefixes.Any(prefix => normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))).Name;
-        return new Tracked(source, format.Open(path), $"{source.Id}:{relative.Replace('\\', '/')}", client);
+        var client = snap.ClientRoots.FirstOrDefault(root => root.Prefixes.Any(prefix => normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))).Name;
+        var reader = source == TokenSource.OpenCode
+            ? new OpenCodeLog(path, OpenCodeApp.Of(path, snap.OpenCodeOverrides)?.Client)
+            : format.Open(path);
+        return new Tracked(source, reader, $"{source.Id}:{relative.Replace('\\', '/')}", client);
     }
 
     public List<TokenReading> Sample()
@@ -133,9 +208,13 @@ public sealed class TokenTracker
                 catch (Exception) { }
             }
         // One reader that throws (a corrupt or hostile log) keeps its previous state and rows; the others still report.
-        foreach (var file in files.Values)
+        // Skip paths whose backing environment stopped (for example a stopped WSL distro) without probing them.
+        foreach (var (path, file) in files)
+        {
+            if (pathAccessible is not null && !pathAccessible(path)) continue;
             try { file.Reader.Read(initialTailBytes, now); }
             catch (Exception) { }
+        }
         var readings = new List<TokenReading>(files.Count);
         foreach (var (path, file) in files)
         {
@@ -182,17 +261,20 @@ public sealed class TokenTracker
 
     void Discover(DateTimeOffset now)
     {
-        var discovery = new TokenDiscovery(now);
-        var retained = new HashSet<string>(StringComparer.Ordinal);
+        RefreshRoots();
+        var snap = snapshot;
+        var discovery = new TokenDiscovery(now, snap.OpenCodeOverrides);
+        var retained = new HashSet<string>(LimitAccountReader.PathComparer);
         foreach (var provider in providers)
         {
             if (provider.Format is not { } format) continue;
-            var roots = provider.ExistingRoots(home, environment);
+            var roots = provider.ExistingRoots(home, environment, snap.ExtraHomes);
             if (roots.Count == 0) continue;
-            foreach (var path in format.Files(roots, discovery))
+            foreach (var rawPath in format.Files(roots, discovery))
             {
+                var path = NormalizePath(rawPath);
                 retained.Add(path);
-                if (!files.ContainsKey(path)) files[path] = Track(path, provider.Source, format);
+                if (!files.ContainsKey(path)) files[path] = Track(path, provider.Source, format, snap);
             }
         }
         known = discovery.Known;
@@ -200,7 +282,9 @@ public sealed class TokenTracker
         // later would restart from a bounded tail. Only these count against their own limit, open turns and the most recently
         // active first, so listing more clients never crowds them out.
         var kept = files
-            .Where(pair => !retained.Contains(pair.Key) && pair.Value.Reader.IsRecent(now) && File.Exists(pair.Key))
+            .Where(pair => !retained.Contains(pair.Key)
+                && (pathAccessible is null || pathAccessible(pair.Key))
+                && pair.Value.Reader.IsRecent(now) && File.Exists(pair.Key))
             .Select(pair =>
             {
                 List<TokenReading> rows;
@@ -212,7 +296,7 @@ public sealed class TokenTracker
             .ThenBy(candidate => candidate.Path, StringComparer.Ordinal)
             .Take(RetentionLimit);
         foreach (var candidate in kept) retained.Add(candidate.Path);
-        files = files.Where(pair => retained.Contains(pair.Key)).ToDictionary(StringComparer.Ordinal);
+        files = files.Where(pair => retained.Contains(pair.Key)).ToDictionary(LimitAccountReader.PathComparer);
         // A dropped reader's rows are gone; so are their account pins (identity stays memory-only and bounded by the files).
         foreach (var (key, pin) in pinnedLogAccounts.ToArray())
             if (!files.ContainsKey(pin.Path)) pinnedLogAccounts.Remove(key);
@@ -235,7 +319,6 @@ public sealed partial record TokenLogFormat
     }, path => new TokenFileCursor(path, TokenSource.Claude));
 
     static bool IsJsonl(FileSystemInfo entry) => Path.GetExtension(entry.Name) == ".jsonl";
-    static bool HasNoExtension(FileSystemInfo entry) => Path.GetExtension(entry.Name).Length == 0;
     static IOrderedEnumerable<FileSystemInfo> Descending(IEnumerable<FileSystemInfo> entries) =>
         entries.OrderByDescending(entry => entry.Name, StringComparer.Ordinal);
 
@@ -266,7 +349,7 @@ public sealed partial record TokenLogFormat
             if (IsJsonl(entry)) { main.Add(entry); continue; }
             var entries = TokenDiscovery.Children(entry.FullName);
             main.AddRange(entries.Where(IsJsonl));
-            foreach (var session in entries.Where(HasNoExtension))
+            foreach (var session in entries.OfType<DirectoryInfo>())
                 subagents.AddRange(ClaudeSubagentFiles(Path.Combine(session.FullName, "subagents"), 2));
         }
         // `<session>.orphaned-<time>-<suffix>.jsonl` is a transcript Claude Code set aside; it is no session.
@@ -280,7 +363,7 @@ public sealed partial record TokenLogFormat
         var entries = TokenDiscovery.Children(directory);
         var found = entries.Where(entry => IsJsonl(entry) && entry.Name.StartsWith("agent-", StringComparison.Ordinal)).ToList();
         if (remainingDepth > 0)
-            foreach (var child in entries.Where(HasNoExtension)) found.AddRange(ClaudeSubagentFiles(child.FullName, remainingDepth - 1));
+            foreach (var child in entries.OfType<DirectoryInfo>()) found.AddRange(ClaudeSubagentFiles(child.FullName, remainingDepth - 1));
         return found;
     }
 }
@@ -294,7 +377,9 @@ sealed class TokenFileCursor(string path, TokenSource source) : ITokenLogReader
     /// Codex: the thread-name index of this rollout's Codex home; the tracker refreshes it once a sample, before the reads.
     public CodexThreadNames? ThreadNames { get; } = source == TokenSource.Codex ? CodexThreadNames.ForRollout(path) : null;
     long offset;
-    long identity;
+    long creationTicks;
+    long lastWriteTicks;
+    FileIdentity? fileIdentity;
     bool initialized;
     readonly LogLineAssembler lines = new();
     const int MaximumLineBytes = LogLineAssembler.MaximumLineBytes;
@@ -377,26 +462,23 @@ sealed class TokenFileCursor(string path, TokenSource source) : ITokenLogReader
         // A future record (one bad timestamp, or the clock set back) must not keep later records filtered or a live turn stale.
         Parser.Clamp(now.AddSeconds(5));
         // A fresh attribute query every tick, never enumeration data: NTFS updates a directory entry's size lazily while
-        // a writer keeps the file open (rule 8). The creation time stands in for the mac's dev-ino.
-        // ponytail: NTFS can tunnel a creation time for 15 s; use the file ID (GetFileInformationByHandle) if a replaced
-        // log is ever missed. A shrink still resets below.
+        // a writer keeps the file open (rule 8). True NTFS file identity (`FileIdentity`) defeats creation-time tunneling.
         var info = new FileInfo(Path);
         if (!info.Exists) return;
         var size = info.Length;
-        var currentIdentity = info.CreationTimeUtc.Ticks;
-        if (initialized && (identity != currentIdentity || size < offset))
-        {
-            offset = 0;
-            initialized = false;
-            lines.Restart(dropFirst: false);
-            Parser = NewParser(Path, Parser.Source);
-        }
-        // Unchanged logs are polled every tick; avoid reopening them.
-        if (initialized && size == offset) return;
+        var currentCreation = info.CreationTimeUtc.Ticks;
+        var currentWrite = info.LastWriteTimeUtc.Ticks;
+        if (initialized && (creationTicks != currentCreation || size < offset))
+            ResetCursor();
+        // Unchanged logs are polled every tick; avoid reopening them when size, write time and creation time all match.
+        if (initialized && size == offset && lastWriteTicks == currentWrite) return;
         ReadSidecar();
         try
         {
             using var handle = new FileStream(Path, FileMode.Open, FileAccess.Read, Sharing, bufferSize: 0);
+            var currentIdentity = FileIdentity.FromHandle(handle.SafeFileHandle, currentCreation);
+            if (initialized && fileIdentity is { } knownIdentity && knownIdentity != currentIdentity)
+                ResetCursor();
             if (!initialized)
             {
                 // Recover identity metadata missed by a tail. This bounded header never replays
@@ -423,13 +505,24 @@ sealed class TokenFileCursor(string path, TokenSource source) : ITokenLogReader
                     dropFirst = false;
                 }
                 lines.Restart(dropFirst);
-                identity = currentIdentity;
+                creationTicks = currentCreation;
+                fileIdentity = currentIdentity;
                 initialized = true;
             }
+            lastWriteTicks = currentWrite;
             // An oversized tool result still names the call it completes near its start.
-            LogLineTail.ReadForward(handle, ref offset, size, tailLimit, lines, Parser.Consume, Parser.ConsumeOversizedPrefix);
+            if (size > offset) LogLineTail.ReadForward(handle, ref offset, size, tailLimit, lines, Parser.Consume, Parser.ConsumeOversizedPrefix);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    void ResetCursor()
+    {
+        offset = 0;
+        initialized = false;
+        fileIdentity = null;
+        lines.Restart(dropFirst: false);
+        Parser = NewParser(Path, Parser.Source);
     }
 
     /// Bytes held for an unfinished line (LogLineAssembler's bound).

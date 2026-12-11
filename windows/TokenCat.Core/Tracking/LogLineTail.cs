@@ -19,7 +19,9 @@ public sealed class LogLineTail(string path)
     /// needs the same file's stamp in the same sample.
     public (long Identity, long Length, long Written)? Stamp { get; private set; }
     long offset;
-    long identity;
+    long creationTicks;
+    long lastWriteTicks;
+    FileIdentity? fileIdentity;
     bool initialized;
     readonly LogLineAssembler lines = new();
     const FileShare Sharing = FileShare.ReadWrite | FileShare.Delete; // never block the writer's appends or renames
@@ -29,7 +31,7 @@ public sealed class LogLineTail(string path)
     /// (within 64 KB) before the tail when the first read starts past it. False when the file is missing.
     public bool Read(int tailLimit, Action reset, Action<ReadOnlySpan<byte>> line, Action<ReadOnlySpan<byte>>? header = null)
     {
-        // A fresh attribute query every tick; the creation time stands in for the mac's dev-ino, as in TokenFileCursor.
+        // A fresh attribute query every tick; skip reopening only when creation time, write time and length are all unchanged.
         var info = new FileInfo(Path);
         if (!info.Exists)
         {
@@ -37,21 +39,21 @@ public sealed class LogLineTail(string path)
             return false;
         }
         var size = info.Length;
-        var currentIdentity = info.CreationTimeUtc.Ticks;
+        var currentCreation = info.CreationTimeUtc.Ticks;
+        var currentWrite = info.LastWriteTimeUtc.Ticks;
         Modified = new DateTimeOffset(info.LastWriteTimeUtc);
-        Stamp = (currentIdentity, size, info.LastWriteTimeUtc.Ticks);
-        if (initialized && (identity != currentIdentity || size < offset))
+        Stamp = (currentCreation, size, currentWrite);
+        if (initialized && (creationTicks != currentCreation || size < offset))
         {
-            offset = 0;
-            initialized = false;
-            SkippedHead = false;
-            lines.Restart(dropFirst: false);
-            reset();
+            ResetCursor(reset);
         }
-        if (initialized && size == offset) return true;
+        if (initialized && size == offset && lastWriteTicks == currentWrite) return true;
         try
         {
             using var handle = new FileStream(Path, FileMode.Open, FileAccess.Read, Sharing, bufferSize: 0);
+            var currentIdentity = FileIdentity.FromHandle(handle.SafeFileHandle, currentCreation);
+            if (initialized && fileIdentity is { } knownIdentity && knownIdentity != currentIdentity)
+                ResetCursor(reset);
             if (!initialized)
             {
                 var limit = Math.Max(128, tailLimit);
@@ -67,13 +69,25 @@ public sealed class LogLineTail(string path)
                     SkippedHead = true;
                     lines.Restart(dropFirst: true);
                 }
-                identity = currentIdentity;
+                creationTicks = currentCreation;
+                fileIdentity = currentIdentity;
                 initialized = true;
             }
-            ReadForward(handle, ref offset, size, tailLimit, lines, line);
+            lastWriteTicks = currentWrite;
+            if (size > offset) ReadForward(handle, ref offset, size, tailLimit, lines, line);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         return true;
+    }
+
+    void ResetCursor(Action reset)
+    {
+        offset = 0;
+        initialized = false;
+        SkippedHead = false;
+        fileIdentity = null;
+        lines.Restart(dropFirst: false);
+        reset();
     }
 
     /// The file's first line when it is at most `limit` bytes: the session header a skipped head would lose.

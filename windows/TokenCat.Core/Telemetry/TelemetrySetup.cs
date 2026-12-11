@@ -105,11 +105,13 @@ public sealed class TelemetrySetup
     static readonly JsonSerializerOptions ManifestOptions = new(Json.Options) { RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true };
 
     readonly string home, support;
+    readonly Func<string, string?> environment;
 
-    public TelemetrySetup(string home, string supportDirectory)
+    public TelemetrySetup(string home, string supportDirectory, Func<string, string?>? environment = null)
     {
         this.home = home;
         support = Path.GetFullPath(supportDirectory);
+        this.environment = environment ?? (_ => null);
         StatusLineCommand = $"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{BridgeScript.Replace('\\', '/')}\"";
     }
 
@@ -142,14 +144,22 @@ public sealed class TelemetrySetup
     string ActiveManifest => Path.Combine(support, "telemetry-connection.json");
     string BridgeScript => Path.Combine(support, StatusLineScriptName);
     // Telemetry setup covers `TokenSource.TelemetryClients`: Codex, Claude Code, and Gemini CLI / Qwen Code when their folder exists.
+    // Respects environment overrides (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GEMINI_CLI_HOME`, `QWEN_RUNTIME_DIR`, `QWEN_HOME`).
     string ConfigPath(TokenSource source) => source switch
     {
-        Codex => AppPaths.CodexConfig(home),
-        Claude => AppPaths.ClaudeSettings(home),
+        Codex => Path.Combine(TokenProvider.EnvPaths(home, environment, "CODEX_HOME").FirstOrDefault() ?? Path.Combine(home, ".codex"), "config.toml"),
+        Claude => Path.Combine(TokenProvider.EnvPaths(home, environment, "CLAUDE_CONFIG_DIR").FirstOrDefault() ?? Path.Combine(home, ".claude"), "settings.json"),
         Gemini or Qwen => Path.Combine(ClientFolder(source), "settings.json"),
         _ => throw new ArgumentOutOfRangeException(nameof(source)),
     };
-    string ClientFolder(TokenSource source) => Path.Combine(home, source == Gemini ? ".gemini" : ".qwen");
+    string ClientFolder(TokenSource source) => source == Gemini
+        ? Path.Combine(TokenProvider.EnvPath(home, environment, "GEMINI_CLI_HOME") ?? home, ".gemini")
+        : TokenProvider.EnvPath(home, environment, "QWEN_RUNTIME_DIR")
+          ?? TokenProvider.EnvPath(home, environment, "QWEN_HOME")
+          ?? Path.Combine(home, ".qwen");
+    string EntryPath(ManifestEntry entry) => entry.Path ?? ConfigPath(entry.Source);
+    string ClaudePath(Manifest? manifest) =>
+        manifest?.Entries.FirstOrDefault(entry => entry.Source == Claude)?.Path ?? ConfigPath(Claude);
     string BackupDirectory(Manifest manifest) => Path.Combine(support, "telemetry-backups", manifest.BackupDirectory);
     static string BackupPath(TokenSource source, string directory) => Path.Combine(directory, source switch
     {
@@ -164,7 +174,7 @@ public sealed class TelemetrySetup
 
     sealed record Manifest(int Version, string BackupDirectory, IReadOnlyList<ManifestEntry> Entries, ManifestStatusLine? StatusLine = null);
 
-    sealed record ManifestEntry(TokenSource Source, bool Existed, int Permissions, string ConnectedSHA256, string? OriginalSHA256 = null);
+    sealed record ManifestEntry(TokenSource Source, bool Existed, int Permissions, string ConnectedSHA256, string? OriginalSHA256 = null, string? Path = null);
 
     /// Present once TokenCat added the bridge. `Original` is always null on Windows v1 (only an absent statusLine is bridged).
     /// `PreBridgeSHA256`/`BridgedSHA256`: the bridge was added to an existing connection; while the file is still exactly the
@@ -240,7 +250,7 @@ public sealed class TelemetrySetup
             Directory.CreateDirectory(backupDirectory);
             var record = new Manifest(1, backupName,
                 [.. changes.Select(change => new ManifestEntry(change.Source, change.Original is not null, Permissions, Hash(change.Replacement),
-                    change.Original is null ? null : Hash(change.Original)))],
+                    change.Original is null ? null : Hash(change.Original), change.Path))],
                 plan.Wraps ? new ManifestStatusLine() : null);
             foreach (var change in changes)
                 if (change.Original is { } original) Write(BackupPath(change.Source, backupDirectory), original);
@@ -288,7 +298,7 @@ public sealed class TelemetrySetup
         var updated = manifest with
         {
             Entries = [.. manifest.Entries, .. added.Select(change => new ManifestEntry(change.Source, change.Original is not null, Permissions,
-                Hash(change.Replacement), change.Original is null ? null : Hash(change.Original)))],
+                Hash(change.Replacement), change.Original is null ? null : Hash(change.Original), change.Path))],
         };
         var manifestData = Json.Serialize(updated);
         var record = Path.Combine(directory, "manifest.json");
@@ -370,7 +380,7 @@ public sealed class TelemetrySetup
     /// whole-file restore, and disconnecting then puts the pre-bridge bytes back.
     TelemetrySetupResult AddStatusLineBridge(Manifest manifest, byte[] claude, ClaudePlan plan)
     {
-        var path = ConfigPath(Claude);
+        var path = ClaudePath(manifest);
         var directory = BackupDirectory(manifest);
         Write(Path.Combine(directory, PreBridgeBackupName), claude);
         var entries = manifest.Entries.ToList();
@@ -378,7 +388,7 @@ public sealed class TelemetrySetup
         if (index < 0)
         {
             Write(BackupPath(Claude, directory), claude);
-            entries.Add(new(Claude, true, Permissions, Hash(plan.Data), Hash(claude)));
+            entries.Add(new(Claude, true, Permissions, Hash(plan.Data), Hash(claude), path));
         }
         else if (entries[index].ConnectedSHA256 == Hash(claude)) entries[index] = entries[index] with { ConnectedSHA256 = Hash(plan.Data) };
         var manifestData = Json.Serialize(manifest with { Entries = entries, StatusLine = new(null, Hash(claude), Hash(plan.Data)) });
@@ -424,7 +434,7 @@ public sealed class TelemetrySetup
             string? statusLine = null;
             foreach (var entry in manifest.Entries)
             {
-                var path = ConfigPath(entry.Source);
+                var path = EntryPath(entry);
                 var backup = entry.Existed ? Read(BackupPath(entry.Source, directory)) : null;
                 // Stricter than the mac: a missing backup never passes as "no hash recorded", so nothing is deleted on its word.
                 if (entry.Existed && (backup is null || Hash(backup) != entry.OriginalSHA256))
@@ -463,7 +473,7 @@ public sealed class TelemetrySetup
             {
                 foreach (var item in restored)
                 {
-                    var path = ConfigPath(item.Entry.Source);
+                    var path = EntryPath(item.Entry);
                     if (!Same(Read(path), item.Current)) throw Conflict(Loc("복구 중 설정이 변경됐습니다.", "The settings changed during the restore."));
                     if (Hash(item.Current) != item.Entry.ConnectedSHA256)
                         Write(Path.Combine(directory, $"before-disconnect-{stamp}-" + Path.GetFileName(BackupPath(item.Entry.Source, directory))), item.Current);
@@ -480,7 +490,7 @@ public sealed class TelemetrySetup
                 {
                     try
                     {
-                        var path = ConfigPath(completed[i].Entry.Source);
+                        var path = EntryPath(completed[i].Entry);
                         if (!Same(Read(path), completed[i].Replacement)) { rolledBack = false; continue; }
                         Write(path, completed[i].Current);
                     }
@@ -489,10 +499,10 @@ public sealed class TelemetrySetup
                 throw WriteFailed(rolledBack);
             }
             // The restored settings hold the original status line, so the bridge goes too unless something still names it.
-            if (manifest.StatusLine is not null) RemoveBridgeIfUnused();
+            if (manifest.StatusLine is not null) RemoveBridgeIfUnused(ClaudePath(manifest));
             // Any entry not put back whole (reverted by key, or with nothing of TokenCat's left) was edited.
             var edited = restored.Count(item => Hash(item.Current) == item.Entry.ConnectedSHA256) != manifest.Entries.Count;
-            return new([.. restored.Select(item => ConfigPath(item.Entry.Source))], [.. restored.Select(item => item.Entry.Source)],
+            return new([.. restored.Select(item => EntryPath(item.Entry))], [.. restored.Select(item => item.Entry.Source)],
                 (edited ? Loc("TokenCat이 추가한 실측 설정만 되돌리고 연결 후 바뀐 다른 설정은 그대로 두었습니다. 클라이언트 재시작 후 적용됩니다.",
                               "Removed only the telemetry settings TokenCat added and kept every other change made since. Restart the clients to apply.")
                         : Loc("TokenCat 실측 연결 전의 설정으로 복구했습니다. 클라이언트 재시작 후 적용됩니다.",
@@ -558,7 +568,8 @@ public sealed class TelemetrySetup
         try { manifest = JsonSerializer.Deserialize<Manifest>(Json.StripBom(data), ManifestOptions); }
         catch (JsonException) { return null; }
         return manifest is { Version: 1, Entries.Count: > 0 }
-               && manifest.Entries.All(entry => entry is { Permissions: >= 0 and <= 4095 })
+               && manifest.Entries.All(entry => entry is { Permissions: >= 0 and <= 4095 }
+                   && (entry.Path is null || (entry.Path.Length > 0 && Path.IsPathFullyQualified(entry.Path))))
                && manifest.Entries.Select(entry => entry.Source).Distinct().Count() == manifest.Entries.Count
                && Regex.IsMatch(manifest.BackupDirectory, @"^[0-9]+-[A-Fa-f0-9-]+\z") ? manifest : null;
     }
@@ -571,13 +582,13 @@ public sealed class TelemetrySetup
     string RestoreStatusLine(Manifest manifest, string directory)
     {
         if (manifest.StatusLine is not { } record) return "";
-        var path = ConfigPath(Claude);
+        var path = ClaudePath(manifest);
         var kept = Loc(" 상태 표시줄도 지금 설정 그대로 두었습니다.", " The status line was also left as it is.");
         var failed = Loc(" Claude Code 상태 표시줄은 되돌리지 못했습니다.", " Couldn't restore the Claude Code status line.");
         if (TryRead(path) is not { } current || Json.ParseNode(current) is not JsonObject settings) return kept;
         if (CommandOf(settings) != StatusLineCommand)
         {
-            RemoveBridgeIfUnused();
+            RemoveBridgeIfUnused(path);
             return kept;
         }
         byte[] replacement;
@@ -605,7 +616,7 @@ public sealed class TelemetrySetup
             TryWrite(Path.Combine(directory, "manifest.json"), data);
             TryWrite(ActiveManifest, data);
         }
-        RemoveBridgeIfUnused();
+        RemoveBridgeIfUnused(path);
         return Json.ParseNode(replacement) is JsonObject restored && restored.ContainsKey("statusLine")
             ? Loc(" Claude Code 상태 표시줄은 원래 명령으로 되돌렸습니다.", " Restored the Claude Code status line to its original command.")
             : Loc(" TokenCat이 추가한 Claude Code 상태 표시줄은 지웠습니다.", " Removed the Claude Code status line TokenCat added.");
@@ -639,10 +650,10 @@ public sealed class TelemetrySetup
     }
 
     /// Leaves the bridge in place while Claude Code settings still run it (an edited file that was not restored).
-    void RemoveBridgeIfUnused()
+    void RemoveBridgeIfUnused(string? claudePath = null)
     {
         byte[]? current;
-        try { current = Read(ConfigPath(Claude)); }
+        try { current = Read(claudePath ?? ConfigPath(Claude)); }
         catch (Exception) { return; }
         if (current is not null && Json.ParseNode(current) is JsonObject settings && CommandOf(settings) is { } command && RunsBridge(command)) return;
         try { File.Delete(BridgeScript); }

@@ -55,17 +55,28 @@ final class HermesLog: TokenLogReader {
         agentLog = LogLineTail(url: url.deletingLastPathComponent().appendingPathComponent("logs/agent.log"))
     }
 
-    /// `state.db` in a Hermes home (`.hermes`, Windows `hermes`, or `HERMES_HOME`) or in a profile under `profiles`.
-    static func isDatabase(_ path: String) -> Bool {
+    /// `state.db` in a Hermes home (`.hermes`, Windows `hermes`, or any custom `HERMES_HOME` root) or in a profile under `profiles`.
+    static func isDatabase(_ path: String) -> Bool { isDatabase(path, inRootPrefixes: nil) }
+
+    /// Root-aware check: when `rootPrefixes` (trailing `/`) are supplied by `TokenTracker`, any `<root>/state.db` or
+    /// `<root>/profiles/<name>/state.db` matches regardless of what folder name `HERMES_HOME` uses.
+    static func isDatabase(_ path: String, inRootPrefixes rootPrefixes: [String]?) -> Bool {
         let file = path as NSString
         guard file.lastPathComponent == "state.db" else { return false }
+        if let rootPrefixes {
+            for prefix in rootPrefixes where path.hasPrefix(prefix) {
+                let relative = String(path.dropFirst(prefix.count))
+                if relative == "state.db" { return true }
+                let parts = relative.split(separator: "/")
+                if parts.count == 3 && parts[0] == "profiles" && parts[2] == "state.db" { return true }
+            }
+        }
         let folder = file.deletingLastPathComponent as NSString
         let name = folder.lastPathComponent
+        let overrideHome = EnvironmentResolver.current().path("HERMES_HOME")?.path
         return name == ".hermes" || name == "hermes" || (folder.deletingLastPathComponent as NSString).lastPathComponent == "profiles"
             || folder as String == overrideHome
     }
-
-    private static let overrideHome = ProcessInfo.processInfo.environment.path("HERMES_HOME")?.path
 
     /// The root Hermes lists profiles under: a `HERMES_HOME` of `<root>/profiles/<name>` names `<root>`.
     static func root(_ home: URL) -> URL {

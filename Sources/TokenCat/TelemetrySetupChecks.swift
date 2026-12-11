@@ -585,6 +585,38 @@ func runTelemetrySetupChecks() -> [String] {
               && (object(laterHome, ".gemini/settings.json") as NSDictionary?)?.isEqual(to: originalObject) == true
               && data(laterHome, support + "/telemetry-connection.json") == nil,
               "Disconnecting a connection that added Gemini CLI later did not restore all three clients")
+
+        // Environment overrides redirect telemetry setup and Disconnect restores recorded paths even after env vars are unset.
+        let envHome = try fixture("env-override")
+        let customCodex = root.appendingPathComponent("custom-codex")
+        let customClaude = root.appendingPathComponent("custom-claude")
+        let customGemini = root.appendingPathComponent("custom-gemini")
+        let customQwen = root.appendingPathComponent("custom-qwen")
+        for dir in [customCodex, customClaude, customGemini.appendingPathComponent(".gemini"), customQwen] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let customCodexURL = customCodex.appendingPathComponent("config.toml")
+        let customClaudeURL = customClaude.appendingPathComponent("settings.json")
+        let customGeminiURL = customGemini.appendingPathComponent(".gemini/settings.json")
+        let customQwenURL = customQwen.appendingPathComponent("settings.json")
+        try Data("model = \"env-codex\"\n".utf8).write(to: customCodexURL)
+        try Data(plainClaude.utf8).write(to: customClaudeURL)
+        try Data(geminiOriginal.utf8).write(to: customGeminiURL)
+        let customEnv = ["CODEX_HOME": customCodex.path, "CLAUDE_CONFIG_DIR": customClaude.path,
+                         "GEMINI_CLI_HOME": customGemini.path, "QWEN_HOME": customQwen.path]
+        let envConnect = try TelemetrySetup(home: envHome, environment: customEnv).connect()
+        check(envConnect.changedFiles.count == 4
+              && (try? String(contentsOf: customCodexURL, encoding: .utf8))?.contains("127.0.0.1:16493") == true
+              && (try? String(contentsOf: customClaudeURL, encoding: .utf8))?.contains("127.0.0.1:16493") == true
+              && data(envHome, ".codex/config.toml") == nil && data(envHome, ".claude/settings.json") == nil,
+              "TelemetrySetup: environment overrides did not redirect Codex/Claude/Gemini/Qwen configs or touched default home")
+        let envDisconnect = try TelemetrySetup(home: envHome, environment: [:]).disconnect()
+        check(envDisconnect.changedFiles.count == 4
+              && (try? Data(contentsOf: customCodexURL)) == Data("model = \"env-codex\"\n".utf8)
+              && (try? Data(contentsOf: customClaudeURL)) == Data(plainClaude.utf8)
+              && (try? Data(contentsOf: customGeminiURL)) == Data(geminiOriginal.utf8)
+              && !FileManager.default.fileExists(atPath: customQwenURL.path),
+              "TelemetrySetup: disconnecting after env vars were unset did not restore the recorded custom config files")
     } catch {
         checks += 1
         failures.append("Gemini/Qwen telemetry setup fixture failed: \(error.localizedDescription)")

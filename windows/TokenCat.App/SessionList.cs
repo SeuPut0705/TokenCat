@@ -343,7 +343,7 @@ sealed class SessionList : Border
     }
 
     static string WebNote => Loc("Claude 웹·데스크톱 채팅은 수집하지 않습니다", "Claude web and desktop chats aren't collected");
-    static string WslNote => Loc("WSL 세션은 아직 추적하지 않습니다", "WSL sessions aren't tracked yet");
+    static string WslNote => Loc("실행 중인 WSL 배포판의 세션도 함께 추적합니다", "Sessions inside running WSL distros are tracked too");
 
     /// No sessions yet, or no log folders (O-3). Folder existence comes from the monitor, never from here.
     FrameworkElement Empty(bool foldersFound)

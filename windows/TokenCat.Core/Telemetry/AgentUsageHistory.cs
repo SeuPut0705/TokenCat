@@ -13,16 +13,21 @@ public static class AgentUsageHistory
         public static Limits Empty { get; } = new(new Dictionary<string, ClaudeUsageLimits>(), [], new Dictionary<TokenSource, IReadOnlyList<LimitAccount>>());
     }
 
-    public static IReadOnlyList<string> Databases(string home, Func<string, string?> env)
+    public static IReadOnlyList<string> Databases(string home, Func<string, string?> env, IReadOnlyList<string>? extraHomes = null)
     {
         var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var overrideRoot = TokenProvider.EnvPath(home, env, "PI_CODING_AGENT_SESSION_DIR");
-        var agentFolders = TokenProvider.All.First(provider => provider.Source == TokenSource.Omp).Roots(home, env)
+        var ompProvider = TokenProvider.All.First(provider => provider.Source == TokenSource.Omp);
+        var agentFolders = ompProvider.Roots(home, env)
             .Select(root => overrideRoot is not null && string.Equals(Path.GetFullPath(root), Path.GetFullPath(overrideRoot),
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
                 ? TokenProvider.EnvPath(home, env, "PI_CODING_AGENT_DIR") ?? Path.Combine(home, ".pi", "agent")
                 : Path.GetDirectoryName(Path.GetFullPath(root))!)
             .Concat(new[] { Path.Combine(home, ".omp", "agent"), Path.Combine(home, ".pi", "agent") });
+        if (extraHomes is { Count: > 0 })
+            agentFolders = agentFolders.Concat(extraHomes.SelectMany(extra =>
+                ompProvider.Roots(extra, _ => null).Select(root => Path.GetDirectoryName(Path.GetFullPath(root))!)
+                    .Concat([Path.Combine(extra, ".omp", "agent"), Path.Combine(extra, ".pi", "agent")])));
         return [.. agentFolders.Select(folder => Path.GetFullPath(Path.Combine(folder, "agent.db"))).Where(seen.Add)];
     }
 
@@ -97,21 +102,38 @@ public static class AgentUsageHistory
 /// Database and WAL signatures cache numeric rows, while refreshed credential metadata resolves missing emails each read.
 public sealed class AgentUsageHistoryReader
 {
-    readonly IReadOnlyList<string> databases;
+    public const double RootsIntervalSeconds = 5;
+    readonly string home;
+    readonly Func<string, string?> env;
+    readonly Func<IReadOnlyList<string>>? extraHomes;
     readonly LimitAccountReader accounts;
     /// Whether `Read` refreshes `accounts`; a shared reader is refreshed by its owner (the tracker, once a sample).
     readonly bool ownsAccounts;
-    readonly Dictionary<string, (long[] Stamp, IReadOnlyList<AgentUsageHistory.Row> Rows)> cache = [];
+    IReadOnlyList<string> databases;
+    long rootsCheckedAt;
+    readonly Dictionary<string, (long[] Stamp, IReadOnlyList<AgentUsageHistory.Row> Rows)> cache = new(LimitAccountReader.PathComparer);
 
-    public AgentUsageHistoryReader(string home, Func<string, string?> env, LimitAccountReader? sharedAccounts = null)
+    public AgentUsageHistoryReader(string home, Func<string, string?> env, LimitAccountReader? sharedAccounts = null,
+        Func<IReadOnlyList<string>>? extraHomes = null)
     {
-        databases = AgentUsageHistory.Databases(home, env);
-        accounts = sharedAccounts ?? new(home, env);
+        this.home = home;
+        this.env = env;
+        this.extraHomes = extraHomes;
+        databases = AgentUsageHistory.Databases(home, env, extraHomes?.Invoke());
+        rootsCheckedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        accounts = sharedAccounts ?? new(home, env, extraHomes);
         ownsAccounts = sharedAccounts is null;
     }
 
-    public AgentUsageHistory.Limits Read()
+    public AgentUsageHistory.Limits Read(bool forceRefreshRoots = false)
     {
+        if (forceRefreshRoots || System.Diagnostics.Stopwatch.GetElapsedTime(rootsCheckedAt).TotalSeconds >= RootsIntervalSeconds)
+        {
+            databases = AgentUsageHistory.Databases(home, env, extraHomes?.Invoke());
+            rootsCheckedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            var current = databases.ToHashSet(LimitAccountReader.PathComparer);
+            foreach (var key in cache.Keys.Where(key => !current.Contains(key)).ToArray()) cache.Remove(key);
+        }
         if (ownsAccounts) accounts.Refresh();
         IReadOnlyDictionary<string, ClaudeUsageLimits> claude = new Dictionary<string, ClaudeUsageLimits>();
         var codex = new List<TokenRateLimit>();

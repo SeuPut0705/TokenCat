@@ -430,6 +430,19 @@ final class DashboardModel: ObservableObject {
         }
         watcher.start(directories: tracker.watchedDirectories)
         self.watcher = watcher
+        if ownsTelemetryState {
+            EnvironmentResolver.refreshFromLoginShellAsync { [weak self] resolved in
+                guard let self else { return }
+                self.tokenQueue.async {
+                    self.tracker.updateEnvironment(resolved)
+                    self.agentUsage.updateEnvironment(resolved)
+                    DispatchQueue.main.async {
+                        guard self.running else { return }
+                        self.recheckLogFolders()
+                    }
+                }
+            }
+        }
     }
     func stop() {
         running = false
@@ -451,7 +464,10 @@ final class DashboardModel: ObservableObject {
         let currentGeneration = generation
         tokenQueue.async { [weak self] in
             guard let self else { return }
-            let existing = Set(self.tracker.watchedDirectories.map(\.path).filter { FileManager.default.fileExists(atPath: $0) })
+            self.tracker.refreshRoots()
+            let watched = self.tracker.watchedDirectories
+            let existingURLs = watched.filter { FileManager.default.fileExists(atPath: $0.path) }
+            let existing = Set(existingURLs.map(\.path))
             let detected = self.tracker.detectedSources()
             DispatchQueue.main.async {
                 self.folderCheckInFlight = false
@@ -460,9 +476,10 @@ final class DashboardModel: ObservableObject {
                 if self.detectedSources != detected { self.detectedSources = detected }
                 let seen = self.foldersSeen
                 self.foldersSeen = existing
-                // A folder created after the watcher started (a client's first run): watch it, list it and read it now.
-                guard let seen, !existing.isSubset(of: seen) else { return }
-                self.watcher?.start(directories: self.tracker.watchedDirectories)
+                // Restart the watcher whenever a folder appeared, disappeared, was replaced in place or signaled RootChanged.
+                let needsRestart = self.watcher?.needsRestart(for: existingURLs) ?? false
+                guard needsRestart || (seen != nil && seen != existing) else { return }
+                self.watcher?.start(directories: existingURLs)
                 self.tokenQueue.async { self.tracker.rediscover() }
                 self.refreshTokens()
             }

@@ -553,6 +553,46 @@ public static class TelemetrySetupChecks
             var driftResult = Setup(driftHome).Connect();
             check(Skipped(driftResult, TokenSource.Gemini) && Same(Data(driftHome, geminiFile), driftBytes) && driftResult.ChangedFiles.Count == 0,
                   "Gemini CLI settings changed after the connection were overwritten again");
+
+            // Environment overrides: CODEX_HOME, CLAUDE_CONFIG_DIR, GEMINI_CLI_HOME and QWEN_HOME redirect telemetry setup,
+            // and Disconnect restores the exact recorded paths even after the environment variables are unset.
+            var envHome = Fixture("env-override");
+            var customCodexDir = Directory.CreateDirectory(Path.Combine(root.FullName, "custom-codex")).FullName;
+            var customClaudeDir = Directory.CreateDirectory(Path.Combine(root.FullName, "custom-claude")).FullName;
+            var customGeminiRoot = Directory.CreateDirectory(Path.Combine(root.FullName, "custom-gemini")).FullName;
+            Directory.CreateDirectory(Path.Combine(customGeminiRoot, ".gemini"));
+            var customQwenDir = Directory.CreateDirectory(Path.Combine(root.FullName, "custom-qwen")).FullName;
+            var customCodexFile = Path.Combine(customCodexDir, "config.toml");
+            var customClaudeFile = Path.Combine(customClaudeDir, "settings.json");
+            var customGeminiFile = Path.Combine(customGeminiRoot, ".gemini", "settings.json");
+            var customQwenFile = Path.Combine(customQwenDir, "settings.json");
+            File.WriteAllBytes(customCodexFile, Bytes("model = \"env-codex\"\n"));
+            File.WriteAllBytes(customClaudeFile, Bytes("""{"permissions":{"defaultMode":"default"}}"""));
+            File.WriteAllBytes(customGeminiFile, Bytes(geminiOriginal));
+            var customEnv = new Dictionary<string, string>
+            {
+                ["CODEX_HOME"] = customCodexDir,
+                ["CLAUDE_CONFIG_DIR"] = customClaudeDir,
+                ["GEMINI_CLI_HOME"] = customGeminiRoot,
+                ["QWEN_HOME"] = customQwenDir,
+            };
+            var envSupport = Path.Combine(envHome, support);
+            var envConnect = new TelemetrySetup(envHome, envSupport, k => customEnv.GetValueOrDefault(k)).Connect();
+            check(envConnect.ChangedFiles.Count == 4
+                  && File.Exists(customCodexFile) && File.ReadAllText(customCodexFile).Contains("127.0.0.1:16493", StringComparison.Ordinal)
+                  && File.Exists(customClaudeFile) && File.ReadAllText(customClaudeFile).Contains("127.0.0.1:16493", StringComparison.Ordinal)
+                  && Connected(Json.ParseNode(File.ReadAllBytes(customGeminiFile)) as JsonObject)
+                  && Connected(Json.ParseNode(File.ReadAllBytes(customQwenFile)) as JsonObject)
+                  && Data(envHome, codexFile) is null && Data(envHome, claudeFile) is null,
+                  "TelemetrySetup: environment overrides did not redirect Codex/Claude/Gemini/Qwen configs or touched default home");
+            // Disconnect with empty environment: manifest's recorded paths must still restore every custom config cleanly.
+            var envDisconnect = new TelemetrySetup(envHome, envSupport, _ => null).Disconnect();
+            check(envDisconnect.ChangedFiles.Count == 4
+                  && Same(File.ReadAllBytes(customCodexFile), Bytes("model = \"env-codex\"\n"))
+                  && Same(File.ReadAllBytes(customClaudeFile), Bytes("""{"permissions":{"defaultMode":"default"}}"""))
+                  && Same(File.ReadAllBytes(customGeminiFile), Bytes(geminiOriginal))
+                  && !File.Exists(customQwenFile) && Data(envHome, script) is null,
+                  "TelemetrySetup: disconnecting after env vars were unset did not restore the recorded custom config files");
         }
         catch (Exception error) { check(false, $"Telemetry setup fixture failed: {error.Message}"); }
         finally { root.Delete(true); }

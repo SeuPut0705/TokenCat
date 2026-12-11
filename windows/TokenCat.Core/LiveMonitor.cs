@@ -13,7 +13,7 @@ namespace TokenCat;
 public sealed record MonitorOptions(string Home, string SupportDirectory, Func<SystemSnapshot> SampleSystem,
     TelemetryCollector? Telemetry = null, Func<DateTimeOffset>? Clock = null,
     Func<LimitSlot, CancellationToken, Task<LiveLimitResult>>? ReadLimits = null, Action<LimitSlot>? ForgetLimits = null,
-    Func<string, string?>? Environment = null);
+    Func<string, string?>? Environment = null, WslDiscovery? Wsl = null);
 
 /// DashboardModel's published state, immutable per publish. Fixtures construct it directly (WP5 snapshots).
 /// `DetectedSources`: clients whose data folder exists (`TokenTracker.DetectedSources`), refreshed with the folder check.
@@ -115,14 +115,18 @@ public sealed class LiveMonitor : IDisposable
         if (options.ReadLimits is { } read) livePoller = new LiveLimitPoller(read, options.ForgetLimits, gate);
         clock = options.Clock ?? (() => DateTimeOffset.UtcNow);
         store = new SettingsStore(Path.Combine(options.SupportDirectory, "settings.json"));
-        tracker = new TokenTracker(options.Home, clock, environment: options.Environment);
+        var env = options.Environment ?? EnvironmentResolver.Lookup;
+        var wsl = options.Wsl;
+        tracker = new TokenTracker(options.Home, clock, environment: env,
+            extraHomes: wsl is null ? null : () => wsl.Homes(),
+            pathAccessible: wsl is null ? null : wsl.IsAccessible);
         // One account reader for the tracker, the limit rows and the omp/Pi records: the tracker refreshes it once a sample.
         limitAccounts = tracker.AccountReader;
         limitAccounts.Refresh(clock());
         defaultLimitAccounts = DefaultAccounts();
         knownLimitAccounts = KnownAccounts();
         desktop = new ClaudeUsage.DesktopReader(AppPaths.ClaudeDesktopHistory());
-        agentUsage = new AgentUsageHistoryReader(options.Home, options.Environment ?? Environment.GetEnvironmentVariable, limitAccounts);
+        agentUsage = new AgentUsageHistoryReader(options.Home, env, limitAccounts, tracker.CurrentExtraHomes);
         foreach (var (id, seconds) in store.Get<Dictionary<string, double>>(PendingRestartKey) ?? new Dictionary<string, double>())
             foreach (var source in TokenSource.TelemetryClients.Where(value => value.Id == id))
                 pendingRestart[source] = DateTimeOffset.FromUnixTimeMilliseconds((long)(seconds * 1_000));
@@ -305,7 +309,6 @@ public sealed class LiveMonitor : IDisposable
     async Task TokenLoop(SampleWake wakes, CancellationToken token)
     {
         long lastStart = 0, lastFolderCheck = 0;
-        HashSet<string>? foldersSeen = null;
         try
         {
             while (await wakes.WaitAsync(token).ConfigureAwait(false))
@@ -322,17 +325,23 @@ public sealed class LiveMonitor : IDisposable
                     IReadOnlySet<TokenSource>? detected = null;
                     if (lastFolderCheck == 0 || Stopwatch.GetElapsedTime(lastFolderCheck).TotalSeconds >= FolderCheckInterval)
                     {
+                        var firstCheck = lastFolderCheck == 0;
                         lastFolderCheck = lastStart;
-                        var existing = tracker.WatchedDirectories.Where(Directory.Exists).ToHashSet();
+                        tracker.RefreshRoots();
+                        var watched = tracker.WatchedDirectories;
+                        var existing = watched.Where(Directory.Exists).ToHashSet(LimitAccountReader.PathComparer);
                         found = existing.Count > 0;
                         detected = tracker.DetectedSources();
-                        // A folder created after the watcher started (first Codex or Claude Code run): watch it, list it and read it now.
-                        if (foldersSeen is not null && !existing.IsSubsetOf(foldersSeen))
+                        // Restart watchers whenever folders appeared, disappeared, were replaced in place, or raised an error.
+                        var restartWatcher = false;
+                        lock (gate)
+                            if (!token.IsCancellationRequested && watcher is { } activeWatcher && (!firstCheck || activeWatcher.NeedsRestart))
+                                restartWatcher = activeWatcher.NeedsRestartFor(existing);
+                        if (restartWatcher)
                         {
-                            lock (gate) if (!token.IsCancellationRequested) watcher?.Start(tracker.WatchedDirectories);
+                            lock (gate) if (!token.IsCancellationRequested) watcher?.Start(existing);
                             tracker.Rediscover();
                         }
-                        foldersSeen = existing;
                     }
                     SampleTokens(paths, found, detected, token);
                 }
@@ -493,7 +502,7 @@ sealed class SampleWake
 {
     public const int MaximumPaths = 256;
     readonly Lock gate = new();
-    readonly HashSet<string> paths = new(StringComparer.Ordinal);
+    readonly HashSet<string> paths = new(LimitAccountReader.PathComparer);
     bool rediscover;
     readonly Channel<bool> signal = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
         { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });

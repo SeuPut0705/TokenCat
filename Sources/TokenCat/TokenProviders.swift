@@ -14,9 +14,9 @@ struct TokenProvider {
     let format: TokenLogFormat?
 
     static let all: [TokenProvider] = [
-        // CODEX_HOME moves Codex's state; ~/.codex stays a fallback for a GUI session that lacks the shell's variable.
+        // CODEX_HOME moves Codex's state (supports comma-separated list like CLAUDE_CONFIG_DIR); ~/.codex stays a fallback.
         TokenProvider(source: .codex, roots: { home, env in
-            [env.path("CODEX_HOME"), home.appendingPathComponent(".codex")].compactMap { $0?.appendingPathComponent("sessions") }
+            (env.paths("CODEX_HOME") + [home.appendingPathComponent(".codex")]).map { $0.appendingPathComponent("sessions") }
                 + TokenClientRoots.roots(of: .codex, home, env)
         }, format: .codex),
         TokenProvider(source: .claude, roots: { home, env in
@@ -26,11 +26,11 @@ struct TokenProvider {
         TokenProvider(source: .opencode, roots: { home, env in
             OpenCodeApp.all.flatMap { [$0.databasePath(home, env)?.deletingLastPathComponent(), $0.dataFolder(home, env)] }.compactMap { $0 }
         }, format: .opencode),
-        // GEMINI_CLI_HOME replaces home; under the macOS Seatbelt sandbox (SANDBOX=sandbox-exec) Gemini CLI keeps its
-        // runtime files in ~/.cache/.gemini instead.
+        // GEMINI_CLI_HOME moves Gemini CLI's home (default home stays a fallback); under the macOS Seatbelt sandbox
+        // (SANDBOX=sandbox-exec) Gemini CLI keeps its runtime files in ~/.cache/.gemini instead.
         TokenProvider(source: .gemini, roots: { home, env in
-            let base = env.path("GEMINI_CLI_HOME") ?? home
-            return [base.appendingPathComponent(".gemini/tmp"), base.appendingPathComponent(".cache/.gemini/tmp")]
+            [env.path("GEMINI_CLI_HOME"), home].compactMap { $0 }
+                .flatMap { [$0.appendingPathComponent(".gemini/tmp"), $0.appendingPathComponent(".cache/.gemini/tmp")] }
         }, format: .gemini),
         // Qwen keeps sessions under its runtime dir: $QWEN_RUNTIME_DIR, else $QWEN_HOME, else ~/.qwen.
         TokenProvider(source: .qwen, roots: { home, env in
@@ -38,7 +38,7 @@ struct TokenProvider {
                 .compactMap { $0?.appendingPathComponent("projects") }
         }, format: .qwen),
         TokenProvider(source: .copilot, roots: { home, env in
-            [(env.path("COPILOT_HOME") ?? home.appendingPathComponent(".copilot")).appendingPathComponent("session-state")]
+            [env.path("COPILOT_HOME"), home.appendingPathComponent(".copilot")].compactMap { $0?.appendingPathComponent("session-state") }
         }, format: .copilot),
         // AMP_DATA_DIR (a parser convention, not an Amp setting) names the folder that holds threads/.
         TokenProvider(source: .amp, roots: { home, env in
@@ -75,9 +75,9 @@ struct TokenProvider {
         TokenProvider(source: .cursor, roots: { home, env in
             [env.path("CURSOR_CONFIG_DIR"), home.appendingPathComponent(".cursor")].compactMap { $0?.appendingPathComponent("projects") }
         }, format: .cursor),
-        // Grok Build keeps sessions under $GROK_HOME (default ~/.grok); its logs/unified.jsonl is read beside them.
+        // Grok Build keeps sessions under $GROK_HOME (default ~/.grok stays a fallback); its logs/unified.jsonl is read beside them.
         TokenProvider(source: .grok, roots: { home, env in
-            [(env.path("GROK_HOME") ?? home.appendingPathComponent(".grok")).appendingPathComponent("sessions")]
+            [env.path("GROK_HOME"), home.appendingPathComponent(".grok")].compactMap { $0?.appendingPathComponent("sessions") }
         }, format: .grok),
         // HERMES_HOME may name a profile (<root>/profiles/<name>); the root lists every profile's state.db.
         TokenProvider(source: .hermes, roots: { home, env in
@@ -148,9 +148,14 @@ struct TokenProvider {
         environment.path("XDG_DATA_HOME") ?? home.appendingPathComponent(".local/share")
     }
 
-    func existingRoots(home: URL, environment: [String: String]) -> [URL] {
+    func allRoots(home: URL, environment: [String: String], extraHomes: [URL] = []) -> [URL] {
         var seen = Set<String>()
-        return roots(home, environment).filter { seen.insert($0.path).inserted && FileManager.default.fileExists(atPath: $0.path) }
+        let candidates = roots(home, environment) + extraHomes.flatMap { roots($0, [:]) }
+        return candidates.filter { seen.insert($0.standardizedFileURL.path).inserted }
+    }
+
+    func existingRoots(home: URL, environment: [String: String], extraHomes: [URL] = []) -> [URL] {
+        allRoots(home: home, environment: environment, extraHomes: extraHomes).filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     /// Clients whose logs TokenCat reads, in registry order.
@@ -221,10 +226,14 @@ protocol TokenLogReader: AnyObject {
 /// Discovery helpers shared by every format; one per discovery pass.
 final class TokenDiscovery {
     let now: Date
+    let openCodeOverrides: [(path: String, app: OpenCodeApp)]?
     /// Every log the caps were applied to, inside them or not.
     private(set) var known = Set<String>()
 
-    init(now: Date) { self.now = now }
+    init(now: Date, openCodeOverrides: [(path: String, app: OpenCodeApp)]? = nil) {
+        self.now = now
+        self.openCodeOverrides = openCodeOverrides
+    }
 
     /// Visible entries of `directory`; empty when it is missing or unreadable.
     func children(_ directory: URL) -> [URL] {

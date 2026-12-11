@@ -100,6 +100,7 @@ final class TelemetrySetup {
     private static let optionalClients: [TokenSource] = [.gemini, .qwen]
     private static let mutationLock = NSLock()
     private let home: URL
+    private let environment: [String: String]
     private let files = FileManager.default
     private var support: URL { home.appendingPathComponent("Library/Application Support/TokenCat", isDirectory: true) }
     private var activeManifest: URL { support.appendingPathComponent("telemetry-connection.json") }
@@ -142,7 +143,11 @@ final class TelemetrySetup {
 
         """
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) { self.home = home }
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser, environment: [String: String]? = nil) {
+        self.home = home
+        let isDefaultHome = home.standardizedFileURL == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+        self.environment = environment ?? (isDefaultHome ? EnvironmentResolver.current(home: home) : [:])
+    }
 
     private struct Change {
         let source: TokenSource
@@ -164,6 +169,7 @@ final class TelemetrySetup {
             var permissions: Int
             var originalSHA256: String?
             var connectedSHA256: String
+            var path: String? = nil
         }
         struct StatusLine: Codable {
             /// The replaced `statusLine` object as JSON text; nil when settings had none.
@@ -253,7 +259,7 @@ final class TelemetrySetup {
         try createPrivateDirectory(backupDirectory)
         var manifestRecord = Manifest(backupDirectory: backupName, entries: changes.map {
             Manifest.Entry(source: $0.source, existed: $0.original != nil, permissions: $0.permissions,
-                           originalSHA256: $0.original.map(hash), connectedSHA256: hash($0.replacement))
+                           originalSHA256: $0.original.map(hash), connectedSHA256: hash($0.replacement), path: $0.url.path)
         })
         if plan.wraps { manifestRecord.statusLine = Manifest.StatusLine(original: plan.originalStatusLine) }
         for change in changes {
@@ -295,7 +301,7 @@ final class TelemetrySetup {
     /// (its backup predates the bridge); a missing entry is added with the current file as its backup; an entry edited
     /// after the connection refuses a whole-file restore, and disconnecting then puts the pre-bridge bytes back.
     private func addStatusLineBridge(to manifest: Manifest, claude: Data, plan: ClaudePlan) throws -> TelemetrySetupResult {
-        let url = configURL(.claude)
+        let url = claudeURL(in: manifest)
         let mode = try permissions(url)
         let directory = support.appendingPathComponent("telemetry-backups/\(manifest.backupDirectory)", isDirectory: true)
         try atomicWrite(claude, to: directory.appendingPathComponent(Self.preBridgeBackupName), permissions: 0o600)
@@ -306,7 +312,7 @@ final class TelemetrySetup {
         } else {
             try atomicWrite(claude, to: backupURL(.claude, directory: directory), permissions: 0o600)
             updated.entries.append(Manifest.Entry(source: .claude, existed: true, permissions: mode,
-                                                  originalSHA256: hash(claude), connectedSHA256: hash(plan.data)))
+                                                  originalSHA256: hash(claude), connectedSHA256: hash(plan.data), path: url.path))
         }
         let manifestData = try JSONEncoder().encode(updated)
         try writeBridge(originalCommand: plan.originalCommand)
@@ -353,7 +359,7 @@ final class TelemetrySetup {
         var refused: [TokenSource] = []
         var statusLine: String?
         for entry in manifest.entries {
-            let url = configURL(entry.source)
+            let url = entryURL(entry)
             let backup = entry.existed ? try read(backupURL(entry.source, directory: directory)) : nil
             guard !entry.existed || backup.map(hash) == entry.originalSHA256 else {
                 throw TelemetrySetupError.invalid(loc("원본 실측 백업이 없거나 변경돼 설정을 복구하지 않았습니다.",
@@ -387,7 +393,7 @@ final class TelemetrySetup {
         var completed: [(entry: Manifest.Entry, current: Data, replacement: Data?)] = []
         do {
             for item in restored {
-                let url = configURL(item.entry.source)
+                let url = entryURL(item.entry)
                 guard try read(url) == item.current else {
                     throw TelemetrySetupError.conflict(loc("복구 중 설정이 변경됐습니다.", "The settings changed during the restore."))
                 }
@@ -404,7 +410,7 @@ final class TelemetrySetup {
             var rolledBack = true
             for item in completed.reversed() {
                 do {
-                    let url = configURL(item.entry.source)
+                    let url = entryURL(item.entry)
                     guard try read(url) == item.replacement else { rolledBack = false; continue }
                     try atomicWrite(item.current, to: url, permissions: item.entry.permissions)
                 } catch { rolledBack = false }
@@ -412,10 +418,10 @@ final class TelemetrySetup {
             throw TelemetrySetupError.writeFailed(restored: rolledBack)
         }
         // The restored settings hold the original status line, so the bridge goes too unless something still names it.
-        if manifest.statusLine != nil { removeBridgeIfUnused() }
+        if manifest.statusLine != nil { removeBridgeIfUnused(claudeURL: claudeURL(in: manifest)) }
         // Any entry not put back whole (reverted by key, or with nothing of TokenCat's left) was edited.
         let edited = restored.filter { hash($0.current) == $0.entry.connectedSHA256 }.count != manifest.entries.count
-        return TelemetrySetupResult(changedFiles: restored.map { configURL($0.entry.source).path },
+        return TelemetrySetupResult(changedFiles: restored.map { entryURL($0.entry).path },
             restartRequired: restored.map { $0.entry.source },
             message: (edited ? loc("TokenCat이 추가한 실측 설정만 되돌리고 연결 후 바뀐 다른 설정은 그대로 두었습니다. 클라이언트 재시작 후 적용됩니다.",
                                    "Removed only the telemetry settings TokenCat added and kept every other change made since. Restart the clients to apply.")
@@ -489,7 +495,7 @@ final class TelemetrySetup {
     private func validated(_ data: Data) -> Manifest? {
         guard let manifest = try? JSONDecoder().decode(Manifest.self, from: data), manifest.version == 1,
               !manifest.entries.isEmpty, Set(manifest.entries.map(\.source)).count == manifest.entries.count,
-              manifest.entries.allSatisfy({ (0...0o7777).contains($0.permissions) }),
+              manifest.entries.allSatisfy({ (0...0o7777).contains($0.permissions) && ($0.path == nil || $0.path!.hasPrefix("/")) }),
               manifest.backupDirectory.range(of: #"^[0-9]+-[A-Fa-f0-9-]+$"#, options: .regularExpression) != nil else { return nil }
         return manifest
     }
@@ -501,7 +507,7 @@ final class TelemetrySetup {
     /// still applies. Returns the sentence for the refusal message ("" without a bridge record).
     private func restoreStatusLine(_ manifest: Manifest, directory: URL) -> String {
         guard let record = manifest.statusLine else { return "" }
-        let url = configURL(.claude)
+        let url = claudeURL(in: manifest)
         let kept = loc(" 상태 표시줄도 지금 설정 그대로 두었습니다.", " The status line was also left as it is.")
         let failed = loc(" Claude Code 상태 표시줄은 되돌리지 못했습니다.", " Couldn't restore the Claude Code status line.")
             + (files.fileExists(atPath: bridgeOriginal.path) ? loc(" 원래 명령은 ~/Library/Application Support/TokenCat/\(Self.statusLineOriginalName)에 있습니다.",
@@ -509,7 +515,7 @@ final class TelemetrySetup {
         guard let current = try? read(url), let settings = try? JSONSerialization.jsonObject(with: current) as? [String: Any],
               !Self.hasDuplicateKeys(current, settings) else { return kept }
         guard (settings["statusLine"] as? [String: Any])?["command"] as? String == Self.statusLineCommand else {
-            removeBridgeIfUnused()
+            removeBridgeIfUnused(claudeURL: url)
             return kept
         }
         var replacement: Data?
@@ -543,7 +549,7 @@ final class TelemetrySetup {
                 try? atomicWrite(data, to: activeManifest, permissions: 0o600)
             }
         }
-        removeBridgeIfUnused()
+        removeBridgeIfUnused(claudeURL: url)
         let restoredLine = (try? JSONSerialization.jsonObject(with: replacement) as? [String: Any])?["statusLine"] != nil
         return restoredLine ? loc(" Claude Code 상태 표시줄은 원래 명령으로 되돌렸습니다.", " Restored the Claude Code status line to its original command.")
             : loc(" TokenCat이 추가한 Claude Code 상태 표시줄은 지웠습니다.", " Removed the Claude Code status line TokenCat added.")
@@ -620,21 +626,29 @@ final class TelemetrySetup {
     }
 
     /// Leaves the bridge in place while Claude Code settings still run it (an edited file that was not restored).
-    private func removeBridgeIfUnused() {
+    private func removeBridgeIfUnused(claudeURL: URL? = nil) {
         let current: Data?
-        do { current = try read(configURL(.claude)) } catch { return }
+        do { current = try read(claudeURL ?? configURL(.claude)) } catch { return }
         let settings = current.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         guard !(((settings?["statusLine"] as? [String: Any])?["command"] as? String).map(Self.runsBridge) ?? false) else { return }
         try? files.removeItem(at: bridgeOriginal)
         try? files.removeItem(at: bridgeScript)
     }
 
+    private func entryURL(_ entry: Manifest.Entry) -> URL {
+        entry.path.map { URL(fileURLWithPath: $0) } ?? configURL(entry.source)
+    }
+
+    private func claudeURL(in manifest: Manifest?) -> URL {
+        manifest?.entries.first(where: { $0.source == .claude }).map(entryURL) ?? configURL(.claude)
+    }
+
     private func configURL(_ source: TokenSource) -> URL {
         switch source {
-        case .codex: return home.appendingPathComponent(".codex/config.toml")
-        case .gemini: return home.appendingPathComponent(".gemini/settings.json")
-        case .qwen: return home.appendingPathComponent(".qwen/settings.json")
-        default: return home.appendingPathComponent(".claude/settings.json")
+        case .codex: return (environment.paths("CODEX_HOME").first ?? home.appendingPathComponent(".codex")).appendingPathComponent("config.toml")
+        case .gemini: return (environment.path("GEMINI_CLI_HOME") ?? home).appendingPathComponent(".gemini/settings.json")
+        case .qwen: return (environment.path("QWEN_RUNTIME_DIR") ?? environment.path("QWEN_HOME") ?? home.appendingPathComponent(".qwen")).appendingPathComponent("settings.json")
+        default: return (environment.paths("CLAUDE_CONFIG_DIR").first ?? home.appendingPathComponent(".claude")).appendingPathComponent("settings.json")
         }
     }
 
@@ -665,7 +679,7 @@ final class TelemetrySetup {
         var updated = manifest
         updated.entries += added.map {
             Manifest.Entry(source: $0.source, existed: $0.original != nil, permissions: $0.permissions,
-                           originalSHA256: $0.original.map(hash), connectedSHA256: hash($0.replacement))
+                           originalSHA256: $0.original.map(hash), connectedSHA256: hash($0.replacement), path: $0.url.path)
         }
         let data = try JSONEncoder().encode(updated)
         let record = directory.appendingPathComponent("manifest.json")

@@ -50,17 +50,34 @@ public sealed class HermesLog(string path) : ITokenLogReader
     Dictionary<string, DateTimeOffset> leases = new(StringComparer.Ordinal);
     readonly Dictionary<string, HermesLogSession> logSessions = new(StringComparer.Ordinal);
 
-    static readonly string? OverrideHome = TokenProvider.EnvPath(AppPaths.Home, Environment.GetEnvironmentVariable, "HERMES_HOME");
+    /// `state.db` in a Hermes home (`.hermes`, Windows `hermes`, or any custom `HERMES_HOME` root) or in a profile under `profiles`.
+    public static bool IsDatabase(string path) => IsDatabase(path, null);
 
-    /// `state.db` in a Hermes home (`.hermes`, Windows `hermes`, or `HERMES_HOME`) or in a profile under `profiles`.
-    public static bool IsDatabase(string path)
+    /// Root-aware check: when `rootPrefixes` (trailing `/`) are supplied by `TokenTracker`, any `<root>/state.db` or
+    /// `<root>/profiles/<name>/state.db` matches regardless of what folder name `HERMES_HOME` uses.
+    public static bool IsDatabase(string path, IReadOnlyList<string>? rootPrefixes)
     {
         if (!string.Equals(System.IO.Path.GetFileName(path), "state.db", StringComparison.OrdinalIgnoreCase)) return false;
+        if (rootPrefixes is not null)
+        {
+            var normalized = path.Replace('\\', '/');
+            foreach (var prefix in rootPrefixes)
+            {
+                if (!normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                var relative = normalized[prefix.Length..];
+                if (string.Equals(relative, "state.db", StringComparison.OrdinalIgnoreCase)) return true;
+                var parts = relative.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 3 && string.Equals(parts[0], "profiles", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(parts[2], "state.db", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
         var folder = System.IO.Path.GetDirectoryName(path) ?? "";
         var name = System.IO.Path.GetFileName(folder);
+        var overrideHome = TokenProvider.EnvPath(AppPaths.Home, EnvironmentResolver.Lookup, "HERMES_HOME");
         return string.Equals(name, ".hermes", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "hermes", StringComparison.OrdinalIgnoreCase)
             || string.Equals(System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(folder) ?? ""), "profiles", StringComparison.OrdinalIgnoreCase)
-            || (OverrideHome is not null && string.Equals(folder, OverrideHome, StringComparison.OrdinalIgnoreCase));
+            || (overrideHome is not null && string.Equals(folder, overrideHome, StringComparison.OrdinalIgnoreCase));
     }
 
     /// The root Hermes lists profiles under: a `HERMES_HOME` of `<root>\profiles\<name>` names `<root>`.

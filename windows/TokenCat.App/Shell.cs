@@ -68,9 +68,10 @@ sealed class Shell
         animator = new RunnerAnimator(RunnerManifest.Parse(Sprites.Resource("runner-v2.json")), () => DateTimeOffset.UtcNow);
         tray = new TrayIcon(trayMenu);
         flyout = new Flyout(actions);
-        var limits = new LiveLimits(AppPaths.Home, Updater.CurrentVersion);
+        var wsl = new WslDiscovery();
+        var limits = new LiveLimits(AppPaths.Home, Updater.CurrentVersion, env: EnvironmentResolver.Lookup);
         monitor = new LiveMonitor(new MonitorOptions(AppPaths.Home, AppPaths.Support, sampler.Sample, collector,
-            ReadLimits: limits.Read, ForgetLimits: limits.Forget));
+            ReadLimits: limits.Read, ForgetLimits: limits.Forget, Environment: EnvironmentResolver.Lookup, Wsl: wsl));
     }
 
     MonitorState Current => state ?? monitor.Current;
@@ -171,6 +172,7 @@ sealed class Shell
 
     void OnPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e) => dispatcher.BeginInvoke(() =>
     {
+        EnvironmentResolver.Invalidate();
         var dark = !Theme.AppsUseLightTheme();
         var palette = SystemPalette();
         if (dark != Theme.Dark || highContrast != Theme.HighContrast || materials != Theme.Materials || Theme.HighContrast && palette != highContrastPalette)
@@ -610,7 +612,7 @@ sealed class Shell
             TelemetrySetupResult? result = null;
             string? message = null;
             TelemetrySetupFailure? failure = null;
-            try { result = new TelemetrySetup(AppPaths.Home, AppPaths.Support).Connect(); }
+            try { result = new TelemetrySetup(AppPaths.Home, AppPaths.Support, EnvironmentResolver.Lookup).Connect(); }
             catch (Exception error)
             {
                 message = OnboardingOutcome.NotePrefix + error.Message;
@@ -658,7 +660,7 @@ sealed class Shell
         {
             string? message = null;
             TelemetrySetupFailure? failure = null;
-            try { new TelemetrySetup(AppPaths.Home, AppPaths.Support).Disconnect(); }
+            try { new TelemetrySetup(AppPaths.Home, AppPaths.Support, EnvironmentResolver.Lookup).Disconnect(); }
             catch (Exception error)
             {
                 message = OnboardingOutcome.NotePrefix + error.Message;

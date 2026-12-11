@@ -37,7 +37,7 @@ public sealed record LimitAccount
 public sealed record LimitSlot(TokenSource Provider, LimitAccount? Account);
 
 /// Reads only selected config and SQLite metadata. Token fields are skipped, not decoded or retained.
-public sealed class LimitAccountReader(string home, Func<string, string?> environment)
+public sealed class LimitAccountReader(string home, Func<string, string?> environment, Func<IReadOnlyList<string>>? extraHomes = null)
 {
     public const int MaximumConfigBytes = 16 << 20;
     public const string CredentialQuery = """
@@ -126,11 +126,11 @@ public sealed class LimitAccountReader(string home, Func<string, string?> enviro
     string[] RootPrefixes(string path) => Prefixes(path, Real(path));
     /// Paths with a cached resolution (the bound of the link cache).
     internal int CachedLinks => realPaths.Count;
-    string ClaudeConfig(string directory) => PathComparer.Equals(Path.GetFullPath(directory), Path.Combine(home, ".claude"))
-        ? Path.Combine(home, ".claude.json") : Path.Combine(directory, ".claude.json");
+    string ClaudeConfig(string directory, string? baseHome = null) => PathComparer.Equals(Path.GetFullPath(directory), Path.Combine(baseHome ?? home, ".claude"))
+        ? Path.Combine(baseHome ?? home, ".claude.json") : Path.Combine(directory, ".claude.json");
     string DefaultClaudeConfig => TokenProvider.EnvPaths(home, environment, "CLAUDE_CONFIG_DIR").FirstOrDefault() is { } directory
         ? ClaudeConfig(directory) : Path.Combine(home, ".claude.json");
-    string DefaultCodexConfig => Path.Combine(TokenProvider.EnvPath(home, environment, "CODEX_HOME") ?? Path.Combine(home, ".codex"), "auth.json");
+    string DefaultCodexConfig => Path.Combine(TokenProvider.EnvPaths(home, environment, "CODEX_HOME").FirstOrDefault() ?? Path.Combine(home, ".codex"), "auth.json");
 
     public void Refresh(DateTimeOffset? now = null)
     {
@@ -140,11 +140,18 @@ public sealed class LimitAccountReader(string home, Func<string, string?> enviro
             realPaths.Clear();
             linksResolvedAt = observedAt;
         }
+        var extras = extraHomes?.Invoke() ?? [];
         roots = [.. TokenProvider.ClaudeConfigDirectories(home, environment).Select(directory =>
             new Root(RootPrefixes(Path.Combine(directory, "projects")), TokenSource.Claude, ClaudeConfig(directory))),
-            .. new[] { TokenProvider.EnvPath(home, environment, "CODEX_HOME"), Path.Combine(home, ".codex") }.OfType<string>()
+            .. TokenProvider.EnvPaths(home, environment, "CODEX_HOME").Append(Path.Combine(home, ".codex"))
                 .Select(directory => new Root(RootPrefixes(Path.Combine(directory, "sessions")), TokenSource.Codex, Path.Combine(directory, "auth.json")))];
-        var databases = AgentUsageHistory.Databases(home, environment).ToHashSet(PathComparer);
+        foreach (var extra in extras)
+        {
+            foreach (var directory in TokenProvider.ClaudeConfigDirectories(extra, _ => null))
+                roots.Add(new Root(RootPrefixes(Path.Combine(directory, "projects")), TokenSource.Claude, ClaudeConfig(directory, extra)));
+            roots.Add(new Root(RootPrefixes(Path.Combine(extra, ".codex", "sessions")), TokenSource.Codex, Path.Combine(extra, ".codex", "auth.json")));
+        }
+        var databases = AgentUsageHistory.Databases(home, environment, extras).ToHashSet(PathComparer);
         roots.AddRange(databases.Select(database => new Root(RootPrefixes(Path.Combine(Path.GetDirectoryName(database)!, "sessions")), TokenSource.Omp, database)));
         if (TokenProvider.EnvPath(home, environment, "PI_CODING_AGENT_SESSION_DIR") is { } piSessions)
         {
@@ -152,7 +159,9 @@ public sealed class LimitAccountReader(string home, Func<string, string?> enviro
             if (databases.Contains(database)) roots.Add(new Root(RootPrefixes(piSessions), TokenSource.Omp, database));
         }
         clones = [.. TokenClientRoots.All.Where(client => client.Source != TokenSource.Omp)
-            .SelectMany(client => client.Roots(home, environment).Select(root => (client.Source, RootPrefixes(root))))];
+            .SelectMany(client => client.Roots(home, environment)
+                .Concat(extras.SelectMany(extra => client.Roots(extra, _ => null)))
+                .Select(root => (client.Source, RootPrefixes(root))))];
         var configPaths = roots.Where(root => root.Source != TokenSource.Omp).Select(root => root.Metadata)
             .Concat([DefaultClaudeConfig, DefaultCodexConfig, Path.Combine(home, ".claude.json")]).ToHashSet(PathComparer);
         foreach (var path in configs.Keys.Where(path => !configPaths.Contains(path)).ToArray()) configs.Remove(path);

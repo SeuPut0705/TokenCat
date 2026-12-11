@@ -57,7 +57,7 @@ public sealed partial record TokenLogFormat
             // A resumed legacy snapshot is migrated to `<name>.jsonl` and left in place; only the migrated log counts.
             main.AddRange(entries.Where(entry => entry is FileInfo && entry.Name.StartsWith("session-", StringComparison.Ordinal)
                 && (IsJsonl(entry) || (Path.GetExtension(entry.Name) == ".json" && !jsonl.Contains(entry.Name + "l")))));
-            foreach (var parent in entries.Where(entry => entry is DirectoryInfo && HasNoExtension(entry)))
+            foreach (var parent in entries.OfType<DirectoryInfo>())
                 subagents.AddRange(TokenDiscovery.Children(parent.FullName).Where(IsJsonl));
         }
         return [.. discovery.Recent(main), .. discovery.Recent(subagents, discovery.Now.UtcDateTime.AddHours(-1))];
@@ -70,7 +70,7 @@ public sealed partial record TokenLogFormat
         foreach (var project in roots.SelectMany(TokenDiscovery.Children))
         {
             main.AddRange(TokenDiscovery.Children(Path.Combine(project.FullName, "chats")).Where(IsJsonl));
-            foreach (var session in TokenDiscovery.Children(Path.Combine(project.FullName, "subagents")).Where(HasNoExtension))
+            foreach (var session in TokenDiscovery.Children(Path.Combine(project.FullName, "subagents")).OfType<DirectoryInfo>())
                 subagents.AddRange(TokenDiscovery.Children(session.FullName)
                     .Where(entry => IsJsonl(entry) && entry.Name.StartsWith("agent-", StringComparison.Ordinal)));
         }

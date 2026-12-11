@@ -95,7 +95,10 @@ static class Program
             sampler.Sample();
             Thread.Sleep(1000);
             var system = sampler.Sample();
-            var tokens = TokenSpeed.Apply(new TokenTracker(AppPaths.Home).Sample(), TelemetryCollector.FetchSnapshot(TimeSpan.FromSeconds(1)));
+            var wsl = new WslDiscovery();
+            var tracker = new TokenTracker(AppPaths.Home, environment: EnvironmentResolver.Lookup,
+                extraHomes: () => wsl.Homes(), pathAccessible: wsl.IsAccessible);
+            var tokens = TokenSpeed.Apply(tracker.Sample(), TelemetryCollector.FetchSnapshot(TimeSpan.FromSeconds(1)));
             Console.WriteLine(System.Text.Encoding.UTF8.GetString(Json.Serialize(new { system, tokens })).TrimEnd());
             return 0;
         }
@@ -124,7 +127,7 @@ static class Program
         }
         try
         {
-            var setup = new TelemetrySetup(AppPaths.Home, AppPaths.Support);
+            var setup = new TelemetrySetup(AppPaths.Home, AppPaths.Support, EnvironmentResolver.Lookup);
             var result = connect ? setup.Connect() : setup.Disconnect();
             Console.WriteLine(result.Message);
             var count = result.ChangedFiles.Count;

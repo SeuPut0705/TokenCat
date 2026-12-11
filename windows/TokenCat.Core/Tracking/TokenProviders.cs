@@ -21,9 +21,9 @@ public sealed record TokenProvider(TokenSource Source, Func<string, Func<string,
 
     public static readonly IReadOnlyList<TokenProvider> All =
     [
-        // CODEX_HOME moves Codex's state; ~\.codex stays a fallback for a session that lacks the shell's variable.
+        // CODEX_HOME moves Codex's state (supports comma-separated list like CLAUDE_CONFIG_DIR); ~\.codex stays a fallback.
         new(TokenSource.Codex, (home, env) =>
-            [.. EnvPath(home, env, "CODEX_HOME") is { } codexHome ? [Path.Combine(codexHome, "sessions")] : Array.Empty<string>(),
+            [.. EnvPaths(home, env, "CODEX_HOME").Select(folder => Path.Combine(folder, "sessions")),
              AppPaths.CodexSessions(home), .. TokenClientRoots.RootsOf(TokenSource.Codex, home, env)], TokenLogFormat.Codex),
         new(TokenSource.Claude, (home, env) =>
             [.. ClaudeConfigDirectories(home, env).Select(folder => Path.Combine(folder, "projects")),
@@ -32,13 +32,16 @@ public sealed record TokenProvider(TokenSource Source, Func<string, Func<string,
         new(TokenSource.OpenCode, (home, env) =>
             [.. OpenCodeApp.All.SelectMany(app => new[] { app.DatabasePath(home, env) is { } db ? Path.GetDirectoryName(db) : null, app.DataFolder(home, env) })
                 .OfType<string>()], TokenLogFormat.OpenCode),
-        new(TokenSource.Gemini, (home, env) => [Path.Combine(EnvPath(home, env, "GEMINI_CLI_HOME") ?? home, ".gemini", "tmp")], TokenLogFormat.Gemini),
+        new(TokenSource.Gemini, (home, env) =>
+            [.. new[] { EnvPath(home, env, "GEMINI_CLI_HOME"), home }.OfType<string>()
+                .SelectMany(baseDir => new[] { Path.Combine(baseDir, ".gemini", "tmp"), Path.Combine(baseDir, ".cache", ".gemini", "tmp") })], TokenLogFormat.Gemini),
         // Qwen keeps sessions under its runtime dir: QWEN_RUNTIME_DIR, else QWEN_HOME, else ~\.qwen.
         new(TokenSource.Qwen, (home, env) =>
             [.. new[] { EnvPath(home, env, "QWEN_RUNTIME_DIR"), EnvPath(home, env, "QWEN_HOME"), Path.Combine(home, ".qwen") }
                 .OfType<string>().Select(folder => Path.Combine(folder, "projects"))], TokenLogFormat.Qwen),
         new(TokenSource.Copilot, (home, env) =>
-            [Path.Combine(EnvPath(home, env, "COPILOT_HOME") ?? Path.Combine(home, ".copilot"), "session-state")], TokenLogFormat.Copilot),
+            [.. new[] { EnvPath(home, env, "COPILOT_HOME"), Path.Combine(home, ".copilot") }
+                .OfType<string>().Select(folder => Path.Combine(folder, "session-state"))], TokenLogFormat.Copilot),
         // AMP_DATA_DIR (a parser convention, not an Amp setting) names the folder that holds threads\.
         new(TokenSource.Amp, (home, env) =>
             [.. new[] { EnvPath(home, env, "AMP_DATA_DIR"), Path.Combine(DataHome(home, env), "amp") }
@@ -79,13 +82,15 @@ public sealed record TokenProvider(TokenSource Source, Func<string, Func<string,
             [.. new[] { EnvPath(home, env, "CURSOR_CONFIG_DIR"), Path.Combine(home, ".cursor") }
                 .OfType<string>().Select(folder => Path.Combine(folder, "projects"))], TokenLogFormat.Cursor),
         // Grok Build keeps sessions under GROK_HOME (default %USERPROFILE%\.grok); its logs\unified.jsonl is read beside them.
-        new(TokenSource.Grok, (home, env) => [Path.Combine(EnvPath(home, env, "GROK_HOME") ?? Path.Combine(home, ".grok"), "sessions")],
-            TokenLogFormat.Grok),
+        new(TokenSource.Grok, (home, env) =>
+            [.. new[] { EnvPath(home, env, "GROK_HOME"), Path.Combine(home, ".grok") }
+                .OfType<string>().Select(folder => Path.Combine(folder, "sessions"))], TokenLogFormat.Grok),
         // HERMES_HOME may name a profile (<root>\profiles\<name>); the root lists every profile's state.db. Native Windows
-        // Hermes lives in %LOCALAPPDATA%\hermes.
+        // Hermes lives in %LOCALAPPDATA%\hermes; Python/Git Bash/WSL installs live in ~\.hermes.
         new(TokenSource.Hermes, (home, env) =>
             [.. new[] { EnvPath(home, env, "HERMES_HOME") is { } custom ? HermesLog.Root(custom) : null,
-                        Path.Combine(EnvPath(home, env, "LOCALAPPDATA") ?? Path.Combine(home, "AppData", "Local"), "hermes") }
+                        Path.Combine(EnvPath(home, env, "LOCALAPPDATA") ?? Path.Combine(home, "AppData", "Local"), "hermes"),
+                        Path.Combine(home, ".hermes") }
                 .OfType<string>()], TokenLogFormat.Hermes),
         // OpenClaw's state dir: OPENCLAW_STATE_DIR, else `.openclaw` (`.openclaw-<name>` for a named OPENCLAW_PROFILE) in
         // OPENCLAW_HOME or %USERPROFILE%. Before the rename it was ~\.clawdbot (until v2026.3.22 also ~\.moltbot).
@@ -151,10 +156,47 @@ public sealed record TokenProvider(TokenSource Source, Func<string, Func<string,
         (env(key) ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .Select(value => EnvPath(home, _ => value, key)).OfType<string>();
 
-    public IReadOnlyList<string> ExistingRoots(string home, Func<string, string?> env)
+    public IReadOnlyList<string> AllRoots(string home, Func<string, string?> env, IReadOnlyList<string>? extraHomes = null)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        return [.. Roots(home, env).Where(root => seen.Add(root) && Directory.Exists(root))];
+        var seen = new HashSet<string>(LimitAccountReader.PathComparer);
+        var candidates = Roots(home, env);
+        var result = new List<string>(candidates.Count);
+        void Add(IEnumerable<string> items)
+        {
+            foreach (var root in items)
+            {
+                string normalized;
+                try { normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)); }
+                catch (Exception) { normalized = root; }
+                if (seen.Add(normalized)) result.Add(normalized);
+            }
+        }
+        Add(candidates);
+        // Optional XDG Goose root on Windows (Git Bash / POSIX CLI) when present on disk.
+        if (Source == TokenSource.Goose)
+        {
+            var xdgGoose = Path.Combine(DataHome(home, env), "goose", "sessions");
+            if (Directory.Exists(xdgGoose)) Add([xdgGoose]);
+        }
+        if (extraHomes is { Count: > 0 })
+            foreach (var extra in extraHomes)
+            {
+                Add(Roots(extra, _ => null));
+                if (Source == TokenSource.Goose)
+                    Add([Path.Combine(extra, ".local", "share", "goose", "sessions")]);
+                else if (Source == TokenSource.Omp)
+                {
+                    var xdgOmp = Path.Combine(extra, ".local", "share", "omp");
+                    Add(new[] { xdgOmp }.Concat(Subfolders(Path.Combine(xdgOmp, "profiles")))
+                        .Select(folder => Path.Combine(folder, "sessions")));
+                }
+            }
+        return result;
+    }
+
+    public IReadOnlyList<string> ExistingRoots(string home, Func<string, string?> env, IReadOnlyList<string>? extraHomes = null)
+    {
+        return [.. AllRoots(home, env, extraHomes).Where(Directory.Exists)];
     }
 }
 
@@ -209,11 +251,13 @@ public interface ITokenLogReader
 }
 
 /// Discovery helpers shared by every format; one per discovery pass.
-public sealed class TokenDiscovery(DateTimeOffset now)
+public sealed class TokenDiscovery(DateTimeOffset now, IReadOnlyList<(string Path, OpenCodeApp App)>? openCodeOverrides = null)
 {
     public DateTimeOffset Now { get; } = now;
+    /// Env-resolved `<APP>_DB` overrides for this tracker's home/environment.
+    public IReadOnlyList<(string Path, OpenCodeApp App)>? OpenCodeOverrides { get; } = openCodeOverrides;
     /// Every log the caps were applied to, inside them or not.
-    public HashSet<string> Known { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> Known { get; } = new(LimitAccountReader.PathComparer);
 
     /// `contentsOfDirectory(…, options: .skipsHiddenFiles)`; a missing folder or a file is empty.
     public static List<FileSystemInfo> Children(string directory)

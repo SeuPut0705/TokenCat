@@ -1312,9 +1312,20 @@ public static class SessionPresentation
     {
         var actions = new List<RowAction>();
         if (ResumeCommand(reading) is { } command) actions.Add(new(Loc("재개 명령 복사", "Copy Resume Command"), "terminal", Copy: command));
-        var target = reading.ProjectPath is { } path && IsWindowsAbsolute(path) ? path : LogFilePath(reading, home ?? AppPaths.Home);
+        var target = ProjectExplorerPath(reading) ?? LogFilePath(reading, home ?? AppPaths.Home);
         if (target is not null) actions.Add(new(Loc("탐색기에서 보기", "Show in File Explorer"), "folder", Reveal: target));
         return actions;
+    }
+
+    /// Maps a reading's project folder to a Windows File Explorer path, including WSL POSIX folders (`\\wsl.localhost\<distro>\...`
+    /// or `/mnt/<drive>/...` → `<DRIVE>:\...`).
+    static string? ProjectExplorerPath(TokenReading reading)
+    {
+        if (reading.ProjectPath is not { Length: > 0 } path) return null;
+        if (IsWindowsAbsolute(path)) return path;
+        if (path.StartsWith('/') && WslDiscovery.DistroFromReadingId(reading.Id) is { } distro)
+            return WslDiscovery.ExplorerPath(distro, path);
+        return null;
     }
 
     /// The log file the reading came from: its id is "<source>:<path relative to home>" with "/" separators (rule 7), and a
@@ -1327,8 +1338,9 @@ public static class SessionPresentation
         var id = reading.Id[(colon + 1)..];
         var fragment = id.LastIndexOf('#');
         var path = fragment >= 0 ? id[..fragment] : id;
-        if (path.Length == 0 || (fragment < 0 && !new[] { ".jsonl", ".json", ".db" }.Any(extension => path.EndsWith(extension, StringComparison.Ordinal))))
+        if (path.Length == 0 || (fragment < 0 && !new[] { ".jsonl", ".json", ".db", ".sqlite" }.Any(extension => path.EndsWith(extension, StringComparison.Ordinal))))
             return null;
+        if (path.StartsWith("//", StringComparison.Ordinal)) return path.Replace('/', '\\');
         return Path.IsPathFullyQualified(path) ? path : Path.Combine(home, path.Replace('/', Path.DirectorySeparatorChar));
     }
 
@@ -1340,7 +1352,8 @@ public static class SessionPresentation
     public static string ShellQuote(string text) =>
         "'" + string.Concat(text.Select(c => c is '\'' or '\u2018' or '\u2019' or '\u201A' or '\u201B' ? $"{c}{c}" : c.ToString())) + "'";
 
-    /// "cd -LiteralPath '<project>'; <client resume command> <id>" (e.g. "claude --resume <id>") for PowerShell (5.1 has no `&&`); null for
+    /// "cd -LiteralPath '<project>'; <client resume command> <id>" (e.g. "claude --resume <id>") for PowerShell (5.1 has no `&&`),
+    /// or `wsl -d <distro> --cd '<posix-project>' -- <resume> <id>` for a session read from a running WSL distro; null for
     /// subagents or without an ID or folder. Control characters (keystrokes on paste) and cmd.exe's metacharacters (a paste
     /// into cmd would run them) are refused, as is a client without a known resume command (a row of another product,
     /// `ClientName`, never gets its source's command).
@@ -1349,10 +1362,14 @@ public static class SessionPresentation
         static bool Unsafe(string text) => text.Any(c => char.IsControl(c) || c is '&' or '|' or '<' or '>' or '^' or '%');
         if (reading.Source.ResumeCommand is not { } resume || reading.ClientName is not null || reading.IsSubagent || IsTelemetry(reading)
             || reading.SessionID is not { Length: > 0 } session
-            || reading.ProjectPath is not { } path || !IsWindowsAbsolute(path) || Unsafe(path) || Unsafe(session)) return null;
+            || reading.ProjectPath is not { Length: > 0 } path || Unsafe(path) || Unsafe(session)) return null;
         var plain = session.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
         var id = plain ? session : ShellQuote(session);
-        return $"cd -LiteralPath {ShellQuote(path)}; {resume} {id}";
+        if (IsWindowsAbsolute(path))
+            return $"cd -LiteralPath {ShellQuote(path)}; {resume} {id}";
+        if (path.StartsWith('/') && WslDiscovery.DistroFromReadingId(reading.Id) is { } distro)
+            return $"wsl -d {distro} --cd {ShellQuote(path)} -- {resume} {id}";
+        return null;
     }
 
     /// Copies first, then File Explorer reveals.
@@ -1362,7 +1379,7 @@ public static class SessionPresentation
         if (reading.SessionID is { Length: > 0 } session) actions.Add(new(Loc("세션 ID 복사", "Copy Session ID"), "doc.on.doc", Copy: session));
         if (reading.AgentID is { Length: > 0 } agent) actions.Add(new(Loc("에이전트 ID 복사", "Copy Agent ID"), "doc.on.doc", Copy: agent));
         if (ResumeCommand(reading) is { } command) actions.Add(new(Loc("재개 명령 복사", "Copy Resume Command"), "terminal", Copy: command));
-        if (reading.ProjectPath is { } path && IsWindowsAbsolute(path))
+        if (ProjectExplorerPath(reading) is { } path)
             actions.Add(new(Loc("프로젝트 폴더 탐색기에서 보기", "Show Project Folder in File Explorer"), "folder", Reveal: path));
         if (LogFilePath(reading, home ?? AppPaths.Home) is { } log)
             actions.Add(new(Loc("기록 파일 탐색기에서 보기", "Show Log File in File Explorer"), "doc.text.magnifyingglass", Reveal: log));
