@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Utc};
 use serde_json::Value;
 use tokencat_core::{
     ActivityState, AgentParser, FileParser, IngestEvent, ParseError, ParserEnv, ProviderKind,
-    TokenUsage,
+    TokenUsage, pricing,
 };
 
-use crate::common::{counts, field_id, is_jsonl, json, roots, timestamp, upsert};
+use crate::common::{counts, field_id, is_jsonl, json, managed_roots, roots, timestamp, upsert};
 
 #[derive(Default)]
 pub struct CodexParser;
@@ -20,7 +20,9 @@ impl AgentParser for CodexParser {
         ProviderKind::Codex
     }
     fn log_roots(&self, env: &ParserEnv) -> Vec<PathBuf> {
-        roots(env, "CODEX_HOME", &[".codex"], "sessions")
+        let mut dirs = roots(env, "CODEX_HOME", &[".codex"], "sessions");
+        dirs.extend(managed_roots(env, &["codex"], &["sessions"]));
+        dirs
     }
     fn matches_path(&self, path: &Path) -> bool {
         is_jsonl(path)
@@ -50,8 +52,14 @@ fn usage(value: &Value) -> Option<TokenUsage> {
             "cache_write_tokens",
         ],
     )?;
-    // Codex includes cached input in input_tokens and reasoning in output_tokens.
-    usage.input_tokens = usage.input_tokens.saturating_sub(usage.cache_read_tokens);
+    // Codex includes cache reads and writes in input and reasoning in output.
+    if let Some(writes) = value["cache_write_input_tokens"].as_u64() {
+        usage.cache_write_tokens = writes;
+    }
+    usage.input_tokens = usage
+        .input_tokens
+        .saturating_sub(usage.cache_read_tokens)
+        .saturating_sub(usage.cache_write_tokens);
     usage.reasoning_tokens = value["reasoning_output_tokens"]
         .as_u64()
         .unwrap_or_default();
@@ -72,13 +80,16 @@ impl FileParser for CodexFile {
             self.session = field_id(payload, "id")
                 .or_else(|| field_id(payload, "session_id"))
                 .map(str::to_owned);
-            self.created_at = timestamp(&payload["timestamp"]);
+            self.created_at =
+                timestamp(&payload["timestamp"]).or_else(|| timestamp(&row["timestamp"]));
         }
         let Some(session) = &self.session else {
             return Ok(vec![]);
         };
-        if matches!(kind, Some("turn_context" | "session_meta"))
-            && let Some(model) = field_id(payload, "model")
+        if matches!(
+            kind,
+            Some("turn_context" | "session_meta" | "token_usage_record")
+        ) && let Some(model) = field_id(payload, "model")
         {
             self.model = Some(model.to_owned());
         }
@@ -112,6 +123,7 @@ impl FileParser for CodexFile {
             return Ok(vec![]);
         }
         let mut snapshot = None;
+        let mut events = Vec::new();
         let state = match (kind, detail) {
             (Some("session_meta"), _) => Some(Idle),
             (Some("turn_context"), _) => None,
@@ -141,18 +153,48 @@ impl FileParser for CodexFile {
                 Some(Working)
             }
             (Some("event_msg"), Some("token_count")) | (Some("token_usage_record"), _) => {
-                if let Some(total) = total {
+                let last = if kind == Some("token_usage_record") {
+                    usage(&payload["usage"])
+                } else {
+                    usage(&payload["info"]["last_token_usage"])
+                };
+                let mut delta = if let Some(total) = total {
                     // Some forks carry parent totals forward, others start a new counter.
                     if total.total_tokens() < self.inherited_usage.total_tokens() {
                         self.inherited_usage = TokenUsage::default();
                     }
-                    self.usage
-                        .merge_cumulative(&total.saturating_delta(&self.inherited_usage));
-                } else if let Some(delta) = usage(&payload["info"]["last_token_usage"]) {
-                    self.usage.accumulate(&delta);
+                    let total = total.saturating_delta(&self.inherited_usage);
+                    // A bounded tail can start after local midnight. Seed the hub with
+                    // the unseen prefix on the old day, not as one enormous request today.
+                    if self.usage.is_empty()
+                        && let Some(start) = self.created_at
+                        && start.with_timezone(&Local).date_naive()
+                            < at.with_timezone(&Local).date_naive()
+                        && let Some(last) = last
+                    {
+                        let mut prefix = total.saturating_delta(&last);
+                        if !prefix.is_empty() {
+                            let mut base = upsert(ProviderKind::Codex, session, start, None);
+                            base.model = self.model.clone();
+                            prefix.cost_usd = pricing::effective_cost(
+                                &base.provider,
+                                base.model.as_deref(),
+                                &prefix,
+                            );
+                            self.usage = prefix;
+                            base.usage = Some(prefix);
+                            events.push(IngestEvent::SessionUpsert(base));
+                        }
+                    }
+                    total.saturating_delta(&self.usage)
+                } else if let Some(delta) = last {
+                    delta
                 } else {
                     return Ok(vec![]);
-                }
+                };
+                delta.cost_usd =
+                    pricing::effective_cost(&ProviderKind::Codex, self.model.as_deref(), &delta);
+                self.usage.accumulate(&delta);
                 snapshot = Some(self.usage);
                 None
             }
@@ -161,6 +203,7 @@ impl FileParser for CodexFile {
         let mut event = upsert(ProviderKind::Codex, session, at, state);
         event.model = self.model.clone();
         event.usage = snapshot;
-        Ok(vec![IngestEvent::SessionUpsert(event)])
+        events.push(IngestEvent::SessionUpsert(event));
+        Ok(events)
     }
 }

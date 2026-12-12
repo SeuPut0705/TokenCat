@@ -103,9 +103,30 @@ impl SocketInspector for UnsupportedInspector {
 // Config
 // ---------------------------------------------------------------------------------------------------------
 
-/// System daemons that talk to many hosts (including CDN addresses shared with LLM APIs) and are never an
-/// AI client. Compared case-insensitively against the executable name without `.exe`.
+/// Background services and browsers whose open connections do not imply an agent task.
+/// Compared case-insensitively against the executable name without .exe.
 pub const DEFAULT_IGNORED_PROCESSES: &[&str] = &[
+    // Browsers (including macOS network helpers)
+    "ego",
+    "ego-browser",
+    "ego helper",
+    "ego-browser helper",
+    "msedge",
+    "microsoft edge",
+    "microsoft edge helper",
+    "chrome",
+    "google chrome",
+    "google chrome helper",
+    "chromium",
+    "chromium helper",
+    "firefox",
+    "brave",
+    "brave browser",
+    "brave browser helper",
+    "arc",
+    "arc helper",
+    "safari",
+    "com.apple.webkit.networking",
     // Windows
     "system",
     "idle",
@@ -218,23 +239,7 @@ fn process_key(name: &str) -> String {
 
 /// Provider guessed from a well-known agent executable name.
 pub fn provider_from_process_name(short_name: &str) -> Option<ProviderKind> {
-    let name = short_name.to_lowercase();
-    let provider = match name.as_str() {
-        "claude" => ProviderKind::ClaudeCode,
-        "codex" => ProviderKind::Codex,
-        "omp" => ProviderKind::Omp,
-        "momo" => ProviderKind::Momo,
-        "antigravity" | "agy" => ProviderKind::Antigravity,
-        "opencode" => ProviderKind::OpenCode,
-        "cursor" => ProviderKind::Cursor,
-        "gemini" => ProviderKind::Gemini,
-        "qwen" => ProviderKind::Qwen,
-        "cline" => ProviderKind::Cline,
-        "ollama" => ProviderKind::Ollama,
-        "lm studio" | "lmstudio" | "lms" => ProviderKind::LmStudio,
-        _ => return None,
-    };
-    Some(provider)
+    ProviderKind::from_process_name(short_name)
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -697,6 +702,56 @@ mod tests {
         let mut dns = DnsCache::default();
         dns.insert("api.anthropic.com", [ANTHROPIC_IP], Instant::now());
         dns
+    }
+
+    #[test]
+    fn web_browsers_do_not_become_agent_sessions() {
+        let names = [
+            "Ego.Exe",
+            "ego-browser.exe",
+            "msedge.exe",
+            "chrome.EXE",
+            "firefox",
+            "Brave",
+            "Arc",
+            "Safari",
+            "Google Chrome Helper",
+            "Brave Browser Helper",
+            "/Applications/Microsoft Edge",
+            "com.apple.WebKit.Networking",
+            "cursor",
+            "python",
+            "node",
+            "agy",
+            "pi",
+            "custom-client",
+        ];
+        let insp = MockInspector {
+            names: (1..).zip(names).collect(),
+            ..MockInspector::default()
+        };
+        let conns: Vec<_> = insp
+            .names
+            .keys()
+            .map(|pid| conn(*pid, ANTHROPIC_IP, 443))
+            .collect();
+        let events = DetectorState::default().scan(
+            &conns,
+            &EndpointRegistry::default(),
+            &dns(),
+            &insp,
+            &config(),
+            Instant::now(),
+            Utc::now(),
+        );
+        assert_eq!(
+            events
+                .iter()
+                .map(|e| e.process.name.as_str())
+                .collect::<Vec<_>>(),
+            ["cursor", "python", "node", "agy", "pi", "custom-client"]
+        );
+        assert_eq!(events[4].provider_hint, Some(ProviderKind::Omp));
     }
 
     #[test]

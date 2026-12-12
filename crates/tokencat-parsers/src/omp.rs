@@ -2,9 +2,12 @@ use chrono::{DateTime, Utc};
 use std::path::{Path, PathBuf};
 use tokencat_core::{
     ActivityState, AgentParser, FileParser, IngestEvent, ParseError, ParserEnv, ProviderKind,
+    SpeedMeasurement, pricing,
 };
 
-use crate::common::{UsageBook, counts, field_id, is_jsonl, json, roots, timestamp, upsert};
+use crate::common::{
+    UsageBook, cost, counts, field_id, is_jsonl, json, managed_roots, roots, timestamp, upsert,
+};
 
 #[derive(Default)]
 pub struct OmpParser {
@@ -19,12 +22,23 @@ impl AgentParser for OmpParser {
         ProviderKind::Omp
     }
     fn log_roots(&self, env: &ParserEnv) -> Vec<PathBuf> {
-        roots(
+        let mut dirs = roots(
             env,
             "PI_CODING_AGENT_DIR",
             &[".omp/agent", ".pi/agent"],
             "sessions",
-        )
+        );
+        dirs.extend(managed_roots(
+            env,
+            &["omp", "pi"],
+            &[
+                "agent/sessions",
+                "sessions",
+                ".omp/agent/sessions",
+                ".pi/agent/sessions",
+            ],
+        ));
+        dirs
     }
     fn matches_path(&self, path: &Path) -> bool {
         is_jsonl(path)
@@ -68,6 +82,7 @@ impl FileParser for OmpFile {
             return Ok(vec![]);
         };
         let mut snapshot = None;
+        let mut speed = None;
         let state = match (kind, msg["role"].as_str()) {
             (Some("session"), _) => Some(Idle),
             (Some("model_change"), _) => None,
@@ -80,9 +95,23 @@ impl FileParser for OmpFile {
                 if let Some(mut delta) =
                     counts(usage, ["input", "output", "cacheRead", "cacheWrite"])
                 {
-                    delta.cost_usd = usage["cost"]["total"]
-                        .as_f64()
-                        .filter(|c| c.is_finite() && *c >= 0.0);
+                    delta.cost_usd = cost(&usage["cost"]["total"]).or(delta.cost_usd);
+                    delta.cost_usd =
+                        pricing::effective_cost(&ProviderKind::Omp, self.model.as_deref(), &delta);
+                    // Only an assistant response's own streaming telemetry can
+                    // measure generation. Never time log writes or an entire turn.
+                    if let (Some(ms), Some(ttft)) = (msg["duration"].as_u64(), msg["ttft"].as_u64())
+                        && ms > ttft
+                        && ttft > 0
+                        && delta.output_tokens > 0
+                    {
+                        let window = ms - ttft;
+                        speed = SpeedMeasurement::measured(
+                            delta.output_tokens as f64 * 1000.0 / window as f64,
+                            Some(window),
+                        )
+                        .ok();
+                    }
                     let fallback = at.to_rfc3339();
                     let id = field_id(&row, "id").unwrap_or(&fallback);
                     snapshot = Some(self.usage.record(session, id, delta));
@@ -105,6 +134,7 @@ impl FileParser for OmpFile {
         let mut event = upsert(ProviderKind::Omp, session, at, state);
         event.model = self.model.clone();
         event.usage = snapshot;
+        event.speed = speed;
         Ok(vec![IngestEvent::SessionUpsert(event)])
     }
 }
