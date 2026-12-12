@@ -1,0 +1,31 @@
+[package]
+name = "tokencat-ffi"
+description = "C ABI for the TokenCat native apps."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+tokencat-core.workspace = true
+tokencat-daemon = { path = "../tokencat-daemon" }
+tokencat-updater.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo = { version = "0.40", default-features = false, features = ["disk", "system"] }
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+# Only the C boundary and its direct ABI tests may opt in to unsafe code.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

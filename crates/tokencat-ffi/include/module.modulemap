@@ -1,0 +1,11 @@
+module TokenCatFFI {
+    header "tokencat.h"
+    link "tokencat_ffi"
+    link framework "IOKit"
+    link framework "CoreServices"
+    link framework "CoreFoundation"
+    link framework "Security"
+    link "objc"
+    link "iconv"
+    export *
+}
