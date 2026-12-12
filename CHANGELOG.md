@@ -2,6 +2,11 @@
 
 The release workflow puts the `## <version>` entry into that version's release notes. · 릴리스 워크플로가 `## <버전>` 항목을 그 버전의 릴리스 노트에 넣습니다.
 
+## 2.1.1
+
+- On Windows and macOS, speed draws emerald and cyan streaks, today’s tokens sparkle in gold and amber, CPU usage sends up orange and coral embers, and RAM usage fills the air with violet and indigo bubbles. · Windows와 macOS에서 생성 속도는 초록·청록빛 속도선으로, 오늘의 토큰 수는 금빛·호박빛 별로, CPU 사용량은 주황·산호빛 불씨로, RAM 사용량은 보랏빛·남빛 거품으로 표시합니다.
+- Sparks appear beside the speed in each Working session row. · 작업 중인 세션 행마다 속도 옆에서 작은 불꽃이 피어오릅니다.
+
 ## 2.1.0
 
 **TokenPet for Windows and macOS · Windows와 macOS용 TokenPet**
