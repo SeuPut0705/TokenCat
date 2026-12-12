@@ -8,8 +8,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tokencat_core::{AgentParser, FileParser, ParserEnv, ProviderKind};
-use tokencat_detectors::WslHome;
+use chrono::{DateTime, Utc};
+use tokencat_core::{
+    AgentParser, FileParser, IngestEvent, ParseError, ParserEnv, ProcessInfo, ProviderKind,
+};
+use tokencat_detectors::{WslHome, normalize_path_key};
 
 /// [`ParserEnv`]s for WSL homes: the home only, no variables.
 pub(crate) fn wsl_parser_envs(homes: &[WslHome]) -> Vec<ParserEnv> {
@@ -74,7 +77,51 @@ impl AgentParser for WslAwareParser {
     }
 
     fn open(&self, path: &Path, env: &ParserEnv) -> Box<dyn FileParser> {
-        self.inner.open(path, env)
+        // Canonical Windows paths may carry a verbatim UNC prefix. Match on
+        // path components so "cat" and "cat2" stay separate.
+        let key = PathBuf::from(normalize_path_key(path));
+        let Some(wsl) = self.wsl_envs.iter().find(|wsl| {
+            wsl.home_dir
+                .as_deref()
+                .is_some_and(|home| key.starts_with(normalize_path_key(home)))
+        }) else {
+            return self.inner.open(path, env);
+        };
+        Box::new(WslFile {
+            inner: self.inner.open(path, wsl),
+            agent: ProcessInfo {
+                host_env: wsl.host_env.clone(),
+                name: self.name().to_owned(),
+                pid: None,
+                exe_path: None,
+            },
+        })
+    }
+}
+
+// A WSL log with no pid must never hide an unrelated native process.
+struct WslFile {
+    inner: Box<dyn FileParser>,
+    agent: ProcessInfo,
+}
+
+impl FileParser for WslFile {
+    fn feed_line(
+        &mut self,
+        line: &str,
+        observed_at: DateTime<Utc>,
+    ) -> Result<Vec<IngestEvent>, ParseError> {
+        let mut events = self.inner.feed_line(line, observed_at)?;
+        for event in &mut events {
+            if let IngestEvent::SessionUpsert(session) = event {
+                session.process.get_or_insert_with(|| self.agent.clone());
+            }
+        }
+        Ok(events)
+    }
+
+    fn finish(&mut self, observed_at: DateTime<Utc>) -> Vec<IngestEvent> {
+        self.inner.finish(observed_at)
     }
 }
 
@@ -88,7 +135,9 @@ mod tests {
         let homes = vec![WslHome {
             distro: "Ubuntu".into(),
             user: "cat".into(),
-            path: PathBuf::from(r"\\wsl.localhost\Ubuntu\home\cat"),
+            // Resolving managed log directories checks the file system. Keep this
+            // fixture local so tests never wake a real distro on a developer PC.
+            path: PathBuf::from("wsl-fixture/home/cat"),
         }];
         let envs = wsl_parser_envs(&homes);
         assert_eq!(
@@ -109,16 +158,28 @@ mod tests {
             .insert("CLAUDE_CONFIG_DIR".into(), "/custom/claude".into());
         let roots = claude.log_roots(&native);
         assert!(roots.contains(&PathBuf::from("/custom/claude").join("projects")));
-        assert!(
-            roots.contains(
-                &PathBuf::from(r"\\wsl.localhost\Ubuntu\home\cat")
-                    .join(".claude")
-                    .join("projects")
-            )
-        );
+        assert!(roots.contains(&homes[0].path.join(".claude").join("projects")));
         // Native override + native default + the WSL default; the override is not applied inside WSL.
         assert_eq!(roots.len(), 3, "{roots:?}");
         assert!(claude.matches_path(Path::new("x.jsonl")));
+        let mut file = claude.open(
+            &homes[0]
+                .path
+                .join(".config/momo/accounts/claude_code/acc_1/projects/x.jsonl"),
+            &native,
+        );
+        let events = file
+            .feed_line(
+                r#"{"timestamp":"2026-01-02T03:04:05Z","type":"user"}"#,
+                Utc::now(),
+            )
+            .unwrap();
+        let IngestEvent::SessionUpsert(session) = &events[0] else {
+            panic!("expected a session")
+        };
+        let agent = session.process.as_ref().unwrap();
+        assert_eq!(agent.host_env, homes[0].host_env());
+        assert_eq!(agent.pid, None);
     }
 
     #[test]

@@ -47,8 +47,15 @@ pub const PRICES: &[ModelPrice] = &[
     p("claude-opus-4-1", 15.0, 75.0, 1.5, 18.75),
     p("claude-opus-4-5", 5.0, 25.0, 0.5, 6.25),
     p("claude-opus-4-6", 5.0, 25.0, 0.5, 6.25),
+    p("claude-opus-4-7", 5.0, 25.0, 0.5, 6.25),
+    p("claude-opus-4-8", 5.0, 25.0, 0.5, 6.25),
     p("claude-sonnet-4", 3.0, 15.0, 0.3, 3.75),
     p("claude-haiku-4", 1.0, 5.0, 0.1, 1.25),
+    // https://platform.claude.com/docs/en/about-claude/pricing (5 min writes)
+    p("claude-opus-5", 5.0, 25.0, 0.5, 6.25),
+    p("claude-opus-5-5", 4.0, 20.0, 0.2, 5.0),
+    p("claude-sonnet-5-5", 2.0, 10.0, 0.1, 2.5),
+    p("claude-fable-5-2", 8.0, 40.0, 0.2, 10.0),
     // OpenAI
     p("gpt-4o", 2.5, 10.0, 1.25, 2.5),
     p("gpt-4o-mini", 0.15, 0.6, 0.075, 0.15),
@@ -58,6 +65,13 @@ pub const PRICES: &[ModelPrice] = &[
     p("gpt-5", 1.25, 10.0, 0.125, 1.25),
     p("gpt-5-mini", 0.25, 2.0, 0.025, 0.25),
     p("gpt-5-nano", 0.05, 0.4, 0.005, 0.05),
+    // https://developers.openai.com/api/docs/pricing (standard, 30 min writes)
+    p("gpt-6-astra", 10.0, 50.0, 1.0, 12.5),
+    p("gpt-6-2-astra", 8.0, 40.0, 0.4, 10.0),
+    p("gpt-6-3-astra", 8.0, 40.0, 0.4, 10.0),
+    p("gpt-6-2-sol", 2.0, 10.0, 0.1, 2.5),
+    p("gpt-6-1-terra", 1.0, 5.0, 0.05, 1.25),
+    p("gpt-6-luna", 0.1, 0.5, 0.01, 0.125),
     p("o1", 15.0, 60.0, 7.5, 15.0),
     p("o1-mini", 1.1, 4.4, 0.55, 1.1),
     p("o3", 2.0, 8.0, 0.5, 2.0),
@@ -70,6 +84,10 @@ pub const PRICES: &[ModelPrice] = &[
     p("gemini-2-5-flash", 0.3, 2.5, 0.075, 0.3),
     p("gemini-2-5-flash-lite", 0.1, 0.4, 0.025, 0.1),
     p("gemini-3-pro", 2.0, 12.0, 0.2, 2.0),
+    // https://ai.google.dev/gemini-api/docs/pricing (implicit caching)
+    p("gemini-4-carbon", 4.0, 20.0, 0.2, 4.0),
+    p("gemini-4-neon", 3.0, 15.0, 0.15, 3.0),
+    p("gemini-4-hydrogen", 1.5, 7.5, 0.075, 1.5),
     // DeepSeek
     p("deepseek-chat", 0.27, 1.1, 0.07, 0.27),
     p("deepseek-reasoner", 0.55, 2.19, 0.14, 0.55),

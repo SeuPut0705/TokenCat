@@ -6,8 +6,8 @@
 //! - Session-aware sources (log parsers, OTLP, `/v1/events`, Momo) merge into one session per `session_id`.
 //! - When a session-aware session carries a pid, any OS-detector stub for the same pid (same host namespace)
 //!   is absorbed into it instead of being shown twice.
-//! - The OS detector alone creates an honest generic stub (`"<process> · AI working"`, no usage, unmeasured
-//!   speed) only for pids no session-aware session covers.
+//! - Without an exact pid, a live agent hides its own OS-only helpers on the same host.
+//!   This is a presentation rule, never a basis for assigning a pid or tokens to a session.
 //! - Token counts and speeds are only ever copied from events, never invented. Daily totals count each
 //!   token once: cumulative upserts contribute only their increase over what the hub already had.
 //!
@@ -22,17 +22,17 @@
 //! - The snapshot shows every busy or waiting session plus at most [`MAX_RECENT_SESSIONS`] others, newest
 //!   first, and folds OS-only stubs of the same executable and endpoint (helper processes) into one row.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use tokio::sync::broadcast;
 
 use crate::model::{
-    ActivityState, CatMood, CollectorHealth, HubConfig, HubSnapshot, IngestEvent, OsLlmActivity,
-    ProcessInfo, ProviderKind, SessionEnded, SessionRecord, SessionUpsert, SourceKind,
-    SpeedMeasurement, TokenUsage, UpdateInfo, UsageDelta, os_session_id, sanitize_endpoint,
-    sanitize_label,
+    ActivityState, CatMood, CollectorHealth, HostEnvironment, HubConfig, HubSnapshot, IngestEvent,
+    OsLlmActivity, ProcessInfo, ProviderKind, SessionEnded, SessionRecord, SessionUpsert,
+    SourceKind, SpeedMeasurement, TokenUsage, UpdateInfo, UsageDelta, os_session_id,
+    sanitize_endpoint, sanitize_label,
 };
 use crate::{APP_VERSION, SNAPSHOT_SCHEMA_VERSION, pricing};
 
@@ -398,10 +398,16 @@ impl HubState {
         {
             rec.label = label;
         }
-        if let Some(model) = non_empty(u.model) {
+        // Rewrites (notably Antigravity's transcript) can replay older states.
+        let current = u.observed_at >= rec.last_activity_at;
+        if let Some(model) = non_empty(u.model)
+            && (current || rec.model.is_none())
+        {
             rec.model = Some(model);
         }
-        if let Some(state) = u.state {
+        if let Some(state) = u.state
+            && current
+        {
             rec.state = state;
         }
         if let Some(snapshot) = u.usage {
@@ -412,10 +418,14 @@ impl HubState {
             self.daily
                 .add(u.observed_at, &rec.provider, rec.model.as_deref(), &delta);
         }
-        if let Some(speed) = u.speed {
+        if let Some(speed) = u.speed
+            && current
+        {
             rec.speed = speed;
         }
-        if let Some(process) = u.process {
+        if let Some(process) = u.process
+            && (process.pid.is_some() || rec.process.is_none())
+        {
             rec.process = Some(process);
         }
         if let Some(workspace) = non_empty(u.workspace) {
@@ -510,28 +520,19 @@ impl HubState {
         }
 
         let id = os_session_id(&a.process);
-        if !self.sessions.contains_key(&id) {
-            if !a.active {
-                return false;
-            }
-            let provider = a.provider_hint.clone().unwrap_or(ProviderKind::GenericLlm);
-            self.sessions
-                .insert(id.clone(), new_record(&id, provider, a.observed_at));
-        }
-        let Some(stub) = self.sessions.get_mut(&id) else {
+        if !a.active && !self.sessions.contains_key(&id) {
             return false;
-        };
-        if let Some(hint) = a.provider_hint
-            && stub.provider.is_generic()
-        {
-            stub.provider = hint;
         }
+        let stub = self
+            .sessions
+            .entry(id.clone())
+            .or_insert_with(|| new_record(&id, ProviderKind::GenericLlm, a.observed_at));
+        // A pid can be reused for a different executable or change endpoints.
+        stub.provider = a.provider_hint.unwrap_or(ProviderKind::GenericLlm);
         stub.label = sanitize_label(&format!("{} · AI working", a.process.short_name()));
         stub.process = Some(a.process);
         stub.sources.insert(SourceKind::OsNetworkDetector);
-        if endpoint.is_some() {
-            stub.remote_endpoint = endpoint;
-        }
+        stub.remote_endpoint = endpoint;
         stub.updated_at = stub.updated_at.max(a.observed_at);
         if a.active {
             stub.state = ActivityState::Working;
@@ -596,6 +597,18 @@ impl HubState {
             .values()
             .filter(|rec| !is_stale(rec, now, config))
             .collect();
+        let covered: BTreeSet<_> = live
+            .iter()
+            .filter(|rec| !rec.is_os_only() && rec.state.is_open())
+            .map(|rec| {
+                (
+                    rec.process
+                        .as_ref()
+                        .map_or(HostEnvironment::Native, |p| p.host_env.clone()),
+                    rec.provider.clone(),
+                )
+            })
+            .collect();
         // Newest first so a folded OS row keeps its latest process and activity.
         live.sort_by(|a, b| {
             b.last_activity_at
@@ -606,11 +619,16 @@ impl HubState {
             if rec.is_os_only()
                 && let Some(process) = &rec.process
             {
-                let key = (
-                    process.host_env.key(),
-                    process.short_name(),
-                    rec.remote_endpoint.clone(),
-                );
+                let name = process.short_name().to_ascii_lowercase();
+                if let Some(provider) = ProviderKind::from_process_name(&name)
+                    && !provider.is_local_runtime()
+                    && (rec.provider.is_generic() || rec.provider == provider)
+                    && rec.remote_endpoint.as_deref() != Some("localhost")
+                    && covered.contains(&(process.host_env.clone(), provider))
+                {
+                    continue;
+                }
+                let key = (process.host_env.key(), name, rec.remote_endpoint.clone());
                 if let Some(&at) = os_rows.get(&key) {
                     let row = &mut rows[at];
                     if rec.state.is_busy() && !row.state.is_busy() {
@@ -626,6 +644,8 @@ impl HubState {
         rows.sort_by(|a, b| {
             needs_attention(b)
                 .cmp(&needs_attention(a))
+                .then_with(|| a.is_os_only().cmp(&b.is_os_only()))
+                .then_with(|| a.usage.is_none().cmp(&b.usage.is_none()))
                 .then_with(|| b.last_activity_at.cmp(&a.last_activity_at))
                 .then_with(|| a.id.cmp(&b.id))
         });
@@ -658,7 +678,6 @@ mod tests {
     use chrono::{Duration, TimeZone};
 
     use super::*;
-    use crate::model::HostEnvironment;
 
     fn t0() -> DateTime<Utc> {
         // Midday so local-day arithmetic stays on one day in any time zone within ±11h.
@@ -1104,6 +1123,100 @@ mod tests {
     }
 
     #[test]
+    fn matching_live_provider_hides_only_its_helpers_in_either_arrival_order() {
+        for (source, provider, name, endpoint) in [
+            (
+                SourceKind::LogParser,
+                ProviderKind::ClaudeCode,
+                "Claude.exe",
+                "api.anthropic.com",
+            ),
+            (
+                SourceKind::Otlp,
+                ProviderKind::Codex,
+                "codex",
+                "chatgpt.com",
+            ),
+            (
+                SourceKind::LocalEventPush,
+                ProviderKind::Codex,
+                "Codex.EXE",
+                "api.openai.com",
+            ),
+            (
+                SourceKind::MomoAdapter,
+                ProviderKind::Antigravity,
+                "agy",
+                "generativelanguage.googleapis.com",
+            ),
+            (
+                SourceKind::LogParser,
+                ProviderKind::Omp,
+                "pi",
+                "api.anthropic.com",
+            ),
+        ] {
+            let hub = hub();
+            let helper = |pid| {
+                IngestEvent::OsLlmActivity(OsLlmActivity {
+                    process: ProcessInfo::native(pid, name),
+                    remote_endpoint: Some(endpoint.into()),
+                    provider_hint: Some(provider.clone()),
+                    active: true,
+                    observed_at: t0(),
+                })
+            };
+            hub.ingest(helper(1));
+            assert_eq!(hub.snapshot().sessions.len(), 1);
+            let mut real = SessionUpsert::new(source, "real", provider.clone(), t0());
+            real.state = Some(ActivityState::Waiting);
+            real.usage = tokens(35);
+            hub.ingest(IngestEvent::SessionUpsert(real));
+            hub.ingest(helper(2));
+            let snap = hub.snapshot();
+            assert_eq!(snap.sessions.len(), 1);
+            assert_eq!(snap.cat_mood, CatMood::Waiting);
+            assert_eq!(snap.working_session_count, 0);
+            assert_eq!(snap.sessions[0].usage, tokens(35));
+            assert_eq!(snap.sessions[0].process, None, "no speculative pid binding");
+            for (pid, client) in [(3, "node"), (4, "cursor"), (5, "python")] {
+                hub.ingest(os(pid, client, true, t0()));
+            }
+            assert_eq!(hub.snapshot().sessions.len(), 4);
+            hub.ingest(IngestEvent::SessionEnded(SessionEnded {
+                source,
+                session_id: "real".into(),
+                error: false,
+                observed_at: t0(),
+            }));
+            assert_eq!(
+                hub.snapshot().working_session_count,
+                4,
+                "OS fallback returns"
+            );
+        }
+    }
+
+    #[test]
+    fn local_connections_and_unrelated_agents_are_not_hidden() {
+        let hub = hub();
+        hub.ingest(IngestEvent::SessionUpsert(upsert(
+            SourceKind::LogParser,
+            "s",
+            t0(),
+        )));
+        hub.ingest(os(1, "codex", true, t0()));
+        hub.ingest(IngestEvent::OsLlmActivity(OsLlmActivity {
+            process: ProcessInfo::native(2, "claude"),
+            provider_hint: Some(ProviderKind::Ollama),
+            remote_endpoint: Some("localhost".into()),
+            active: true,
+            observed_at: t0(),
+        }));
+        assert_eq!(hub.snapshot().sessions.len(), 3);
+    }
+
+    #[test]
     fn os_helper_processes_of_one_executable_fold_into_one_row() {
         let hub = hub();
         let agy = |pid, at| {
@@ -1143,8 +1256,9 @@ mod tests {
         u.state = Some(ActivityState::Working);
         hub.ingest(IngestEvent::SessionUpsert(u));
         let snap = hub.snapshot();
-        assert_eq!(snap.sessions.len(), 3);
+        assert_eq!(snap.sessions.len(), 2);
         assert!(snap.sessions.iter().any(|s| s.id == "agy-session"));
+        assert!(snap.sessions.iter().all(|s| s.label != "agy · AI working"));
     }
 
     #[tokio::test]

@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -66,6 +67,39 @@ pub(crate) fn roots(env: &ParserEnv, key: &str, defaults: &[&str], suffix: &str)
     paths
 }
 
+/// Discover only agent log directories, never walk the Momo data directory or an
+/// account itself. Re-evaluated on every rescan, including for each running WSL home.
+pub(crate) fn managed_roots(env: &ParserEnv, providers: &[&str], logs: &[&str]) -> Vec<PathBuf> {
+    let mut bases = BTreeSet::new();
+    bases.extend(env_path(env, "APPDATA"));
+    bases.extend(env_path(env, "XDG_CONFIG_HOME"));
+    if let Some(home) = &env.home_dir {
+        bases.insert(home.join(".config"));
+        bases.insert(home.join("Library/Application Support"));
+    }
+
+    let mut paths = Vec::new();
+    for base in bases {
+        for provider in providers {
+            let Ok(accounts) = fs::read_dir(base.join("momo/accounts").join(provider)) else {
+                continue;
+            };
+            for account in accounts.flatten() {
+                if !account.file_type().is_ok_and(|t| t.is_dir()) {
+                    continue;
+                }
+                for suffix in logs {
+                    let path = account.path().join(suffix);
+                    if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                        paths.push(path);
+                    }
+                }
+            }
+        }
+    }
+    paths
+}
+
 pub(crate) fn upsert(
     provider: ProviderKind,
     id: &str,
@@ -93,8 +127,13 @@ pub(crate) fn counts(value: &Value, keys: [&str; 4]) -> Option<TokenUsage> {
         output_tokens,
         cache_read_tokens,
         cache_write_tokens,
+        cost_usd: cost(&value["cost_usd"]).or_else(|| cost(&value["costUSD"])),
         ..Default::default()
     })
+}
+
+pub(crate) fn cost(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|v| v.is_finite() && *v >= 0.0)
 }
 
 #[derive(Default)]
@@ -115,6 +154,15 @@ impl UsageBook {
         let previous = counts.messages.entry(message.to_owned()).or_default();
         counts.total.accumulate(&usage.saturating_delta(previous));
         previous.merge_cumulative(&usage);
+        counts.total
+    }
+
+    /// A run summary may cover messages outside a large file's tail. It can
+    /// overlap the parsed messages, and a resumed run may cover only a subset.
+    pub(crate) fn observe_total(&self, session: &str, usage: TokenUsage) -> TokenUsage {
+        let mut sessions = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let counts = sessions.entry(session.to_owned()).or_default();
+        counts.total.merge_cumulative(&usage);
         counts.total
     }
 }

@@ -24,6 +24,6 @@ pub fn default_parsers() -> Vec<Box<dyn AgentParser>> {
         Box::new(claude::ClaudeParser::default()),
         Box::new(codex::CodexParser),
         Box::new(omp::OmpParser::default()),
-        Box::new(antigravity::AntigravityParser),
+        Box::new(antigravity::AntigravityParser::default()),
     ]
 }

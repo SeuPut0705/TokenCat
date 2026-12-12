@@ -40,7 +40,9 @@ fn parse(parser: &dyn AgentParser, path: &str, fixture: &str) -> Vec<SessionUpse
             let IngestEvent::SessionUpsert(event) = e else {
                 panic!("expected session upsert")
             };
-            assert_eq!(event.speed, None);
+            if event.provider != ProviderKind::Omp {
+                assert_eq!(event.speed, None);
+            }
             assert_eq!(event.source, SourceKind::LogParser);
             assert_eq!(event.provider, parser.provider());
             event
@@ -58,8 +60,10 @@ fn claude_counts_message_updates_once_and_isolates_subagents() {
     assert_eq!(events[2].model.as_deref(), Some("claude-sonnet-4-5"));
     assert_eq!(events[2].observed_at, at(2));
     assert_eq!(events[2].state, Some(ActivityState::Idle));
+    let mut usage = events[2].usage.unwrap();
+    assert!((usage.cost_usd.take().unwrap() - 0.00016875).abs() < 1e-12);
     assert_eq!(
-        events[2].usage.unwrap(),
+        usage,
         TokenUsage {
             input_tokens: 12,
             output_tokens: 8,
@@ -87,8 +91,10 @@ fn codex_session_counters_exclude_cached_input_from_uncached_input() {
     assert_eq!(events[3].session_id, "codex-1");
     assert_eq!(events[3].model.as_deref(), Some("gpt-5"));
     assert_eq!(events[3].usage, events[4].usage);
+    let mut usage = events[4].usage.unwrap();
+    assert!((usage.cost_usd.take().unwrap() - 0.000285).abs() < 1e-12);
     assert_eq!(
-        events[4].usage.unwrap(),
+        usage,
         TokenUsage {
             input_tokens: 20,
             output_tokens: 25,
@@ -121,14 +127,20 @@ fn omp_and_pi_accumulate_per_message_from_either_timestamp_layout() {
     assert_eq!(last.session_id, "pi-1");
     assert_eq!(last.observed_at, at(5));
     assert_eq!(last.state, Some(ActivityState::Idle));
+    assert!(events[..events.len() - 1].iter().all(|e| e.speed.is_none()));
+    let speed = last.speed.unwrap();
+    assert_eq!(speed.sample_window_ms(), Some(450));
+    assert_eq!(speed.output_tps(), Some(8000.0 / 450.0));
+    let mut usage = last.usage.unwrap();
+    let first_request = (10.0 * 3.0 + 4.0 * 15.0 + 3.0 * 0.3 + 2.0 * 3.75) / 1e6;
+    assert!((usage.cost_usd.take().unwrap() - (first_request + 0.01)).abs() < 1e-12);
     assert_eq!(
-        last.usage.unwrap(),
+        usage,
         TokenUsage {
             input_tokens: 14,
             output_tokens: 12,
             cache_read_tokens: 5,
             cache_write_tokens: 3,
-            cost_usd: Some(0.01),
             ..Default::default()
         }
     );
@@ -137,11 +149,12 @@ fn omp_and_pi_accumulate_per_message_from_either_timestamp_layout() {
 #[test]
 fn agy_reads_only_primary_transcript_and_reports_activity_without_usage() {
     let path = "brain/convo-1/.system_generated/logs/transcript.jsonl";
-    let events = parse(&AntigravityParser, path, AGY);
-    assert!(!AntigravityParser.matches_path(Path::new(
+    let parser = AntigravityParser::default();
+    let events = parse(&parser, path, AGY);
+    assert!(!parser.matches_path(Path::new(
         "brain/convo-1/.system_generated/logs/transcript_full.jsonl"
     )));
-    assert!(!AntigravityParser.matches_path(Path::new("brain/transcript.jsonl")));
+    assert!(!parser.matches_path(Path::new("brain/transcript.jsonl")));
     assert_eq!(events.len(), 4);
     for (index, event) in events.iter().enumerate() {
         assert_eq!(event.session_id, "convo-1");
@@ -156,6 +169,58 @@ fn agy_reads_only_primary_transcript_and_reports_activity_without_usage() {
             })
         );
     }
+}
+
+#[test]
+fn claude_reconciles_hour_writes_and_run_total_without_double_charging() {
+    let parser = ClaudeParser::default();
+    let rows = r#"{"type":"assistant","timestamp":"2023-05-01T12:00:01Z","sessionId":"c","message":{"model":"claude-opus-5-5","id":"a","stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":20,"output_tokens_details":{"thinking_tokens":3},"cache_read_input_tokens":100,"cache_creation_input_tokens":8,"cache_creation":{"ephemeral_1h_input_tokens":6}}}}
+{"type":"cost-state","sessionId":"c","startTime":1682942400000,"totalDuration":2000,"totalCostUSD":0.011,"modelUsage":{"claude-opus-5-5":{"inputTokens":40,"outputTokens":120,"cacheReadInputTokens":300,"cacheCreationInputTokens":18,"thinkingTokens":34}}}"#;
+    let events = parse(&parser, "c.jsonl", rows);
+    let first = events[0].usage.unwrap();
+    assert_eq!(first.reasoning_tokens, 3);
+    assert!((first.cost_usd.unwrap() - 0.000518).abs() < 1e-12);
+    assert_eq!(events[1].observed_at, at(2));
+    let total = events[1].usage.unwrap();
+    assert_eq!(total.total_tokens(), 478);
+    assert_eq!(total.cost_usd, Some(0.011));
+    assert_eq!(parse(&parser, "c.jsonl", rows)[1].usage, Some(total));
+}
+
+#[test]
+fn codex_usage_record_carries_model_and_only_charges_the_visible_day_once() {
+    let log = r#"{"type":"session_meta","timestamp":"2023-04-29T12:00:00Z","payload":{"id":"cross-day"}}
+{"type":"token_usage_record","timestamp":"2023-05-01T12:00:00Z","payload":{"model":"gpt-6.3-astra","usage":{"input_tokens":100,"cached_input_tokens":70,"cache_write_input_tokens":10,"output_tokens":20},"thread_token_usage":{"input_tokens":500,"cached_input_tokens":370,"cache_write_input_tokens":10,"output_tokens":40}}}
+{"type":"event_msg","timestamp":"2023-05-01T12:00:01Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":500,"cached_input_tokens":370,"cache_write_input_tokens":10,"output_tokens":40}}}}"#;
+    let hub = CentralHub::with_clock(HubConfig::default(), || at(2));
+    hub.tick(at(2));
+    for event in parse(&CodexParser, "rollout.jsonl", log) {
+        hub.ingest(IngestEvent::SessionUpsert(event));
+    }
+    let snap = hub.snapshot();
+    assert_eq!(snap.sessions[0].model.as_deref(), Some("gpt-6.3-astra"));
+    let usage = snap.sessions[0].usage.unwrap();
+    assert_eq!(usage.total_tokens(), 540);
+    assert_eq!((usage.input_tokens, usage.cache_write_tokens), (120, 10));
+    assert_eq!(snap.total_tokens_today, 120);
+    assert!((snap.total_cost_usd_today.unwrap() - 0.001088).abs() < 1e-12);
+}
+
+#[test]
+fn agy_bills_step_updates_once_and_keeps_cancelled_responses_idle() {
+    let parser = AntigravityParser::default();
+    let path = "brain/chat/.system_generated/logs/transcript.jsonl";
+    let rows = r#"{"type":"PLANNER_RESPONSE","step_index":1,"status":"RUNNING","created_at":"2023-05-01T12:00:00Z","model":"gemini-4-neon-high","input_tokens":10,"cache_read_tokens":1000,"output_tokens":2}
+{"type":"PLANNER_RESPONSE","step_index":1,"status":"DONE","created_at":"2023-05-01T12:00:00Z","model":"gemini-4-neon-high","input_tokens":10,"cache_read_tokens":1000,"output_tokens":6,"tool_calls":[{"args":"PRIVATE"}]}
+{"type":"PLANNER_RESPONSE","step_index":2,"status":"CANCELED","created_at":"2023-05-01T12:00:01Z","model":"gemini-4-carbon-low","input_tokens":5,"cache_write_tokens":5,"output_tokens":1}"#;
+    let events = parse(&parser, path, rows);
+    assert_eq!(events[1].state, Some(ActivityState::Working));
+    assert_eq!(events[2].state, Some(ActivityState::Idle));
+    assert_eq!(events[2].model.as_deref(), Some("gemini-4-carbon-low"));
+    let total = events[2].usage.unwrap();
+    assert_eq!(total.total_tokens(), 1027);
+    assert!((total.cost_usd.unwrap() - 0.00033).abs() < 1e-12);
+    assert_eq!(parse(&parser, path, rows)[2].usage, Some(total));
 }
 
 #[test]
@@ -189,6 +254,55 @@ fn historical_replay_never_credits_todays_usage() {
     assert_eq!(snapshot.active_session_count, 0);
     assert_eq!(snapshot.total_tokens_today, 0);
     assert!(hub.session("codex-1").is_some(), "but is remembered");
+}
+
+#[test]
+fn managed_accounts_are_discovered_only_under_known_log_directories() {
+    let tmp = tempdir().unwrap();
+    let home = tmp.path();
+    let env = ParserEnv {
+        home_dir: Some(home.to_owned()),
+        vars: BTreeMap::from([
+            (
+                "APPDATA".to_owned(),
+                home.join("roaming").to_string_lossy().into_owned(),
+            ),
+            (
+                "XDG_CONFIG_HOME".to_owned(),
+                home.join("xdg").to_string_lossy().into_owned(),
+            ),
+        ]),
+        ..Default::default()
+    };
+    let parsers = default_parsers();
+    let roots = || {
+        parsers
+            .iter()
+            .flat_map(|p| p.log_roots(&env))
+            .collect::<Vec<_>>()
+    };
+    let before = roots();
+    let managed = [
+        "roaming/momo/accounts/claude_code/acc_1/projects",
+        "roaming/momo/accounts/claude_code/acc_2/projects",
+        "Library/Application Support/momo/accounts/codex/acc_3/sessions",
+        ".config/momo/accounts/omp/acc_1/agent/sessions",
+        "xdg/momo/accounts/pi/acc_1/agent/sessions",
+        "roaming/momo/accounts/antigravity/acc_1/.gemini/antigravity-cli/brain",
+        "roaming/momo/accounts/antigravity/acc_2/.gemini/antigravity/brain",
+    ];
+    for suffix in managed.into_iter().chain([
+        "roaming/momo/accounts/unrelated/acc_1/sessions",
+        "roaming/momo/accounts/claude_code/acc_1/other",
+        "roaming/momo/accounts/codex/acc_1/nested/sessions",
+    ]) {
+        fs::create_dir_all(home.join(suffix)).unwrap();
+    }
+    let after = roots();
+    assert_eq!(after.len(), before.len() + managed.len());
+    for suffix in managed {
+        assert!(after.contains(&home.join(suffix)), "{suffix}");
+    }
 }
 
 #[test]
@@ -452,6 +566,52 @@ fn claude_watcher(dir: &Path, limits: ScanLimits, rescan: Duration) -> FileWatch
     FileWatcherCollector::new(env, vec![Box::new(ClaudeParser::default())])
         .with_rescan_interval(rescan)
         .with_limits(limits)
+}
+
+#[tokio::test]
+async fn managed_and_native_roots_share_one_recent_file_budget() {
+    let dir = tempdir().unwrap();
+    let home = dir.path();
+    let account = home.join(".config/momo/accounts/codex/acc_test");
+    let env = ParserEnv {
+        home_dir: Some(home.to_owned()),
+        vars: BTreeMap::from([("CODEX_HOME".into(), account.to_string_lossy().into_owned())]),
+        ..Default::default()
+    };
+    let log = format!("{}\n", CODEX.lines().next().unwrap());
+    write_aged(
+        &account.join("sessions/rollout.jsonl"),
+        &log,
+        Duration::ZERO,
+    );
+    write_aged(&account.join("outside.jsonl"), &log, Duration::ZERO);
+    write_aged(&account.join("sessions/other.txt"), &log, Duration::ZERO);
+    let native = home.join(".claude/projects/test");
+    for (name, age) in [("recent", 2), ("overflow", 4)] {
+        write_aged(
+            &native.join(format!("{name}.jsonl")),
+            &format!("{}\n", claude_line(name, 0)),
+            Duration::from_secs(age),
+        );
+    }
+    let (ctx, mut rx) = context(HubConfig::default());
+    let shutdown = ctx.shutdown.clone();
+    let _guard = shutdown.clone().drop_guard();
+    let watcher = FileWatcherCollector::new(env, default_parsers()).with_limits(ScanLimits {
+        max_recent_files: 2,
+        ..Default::default()
+    });
+    let worker = tokio::spawn(async move { watcher.run(ctx).await });
+    let sessions = sessions_until_heartbeat(&mut rx).await;
+    assert_eq!(
+        sessions
+            .iter()
+            .map(|s| s.session_id.as_str())
+            .collect::<Vec<_>>(),
+        ["codex-1", "recent"],
+    );
+    shutdown.cancel();
+    worker.await.unwrap().unwrap();
 }
 
 #[tokio::test]

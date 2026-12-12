@@ -87,6 +87,26 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
+    /// Only the client executable identifies an agent. A shared API host can
+    /// also serve an unrelated script, IDE or browser.
+    pub fn from_process_name(short_name: &str) -> Option<Self> {
+        Some(match short_name.to_ascii_lowercase().as_str() {
+            "claude" | "claude-code" => Self::ClaudeCode,
+            "codex" => Self::Codex,
+            "omp" | "pi" => Self::Omp,
+            "momo" => Self::Momo,
+            "antigravity" | "agy" => Self::Antigravity,
+            "opencode" => Self::OpenCode,
+            "cursor" => Self::Cursor,
+            "gemini" => Self::Gemini,
+            "qwen" => Self::Qwen,
+            "cline" => Self::Cline,
+            "ollama" => Self::Ollama,
+            "lm studio" | "lmstudio" | "lms" => Self::LmStudio,
+            _ => return None,
+        })
+    }
+
     /// Short human-readable name used in default labels.
     pub fn display_name(&self) -> &str {
         match self {
@@ -255,9 +275,9 @@ impl ProcessInfo {
             .unwrap_or(&self.name)
             .trim();
         let base = base
-            .strip_suffix(".exe")
-            .or_else(|| base.strip_suffix(".EXE"))
-            .unwrap_or(base);
+            .rsplit_once('.')
+            .filter(|(_, ext)| ext.eq_ignore_ascii_case("exe"))
+            .map_or(base, |(name, _)| name);
         if base.is_empty() {
             "process".to_owned()
         } else {
@@ -282,8 +302,9 @@ pub struct TokenUsage {
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
     pub reasoning_tokens: u64,
-    /// Cost the source itself reported. In a [`HubSnapshot`] the hub fills in the list-price estimate when
-    /// the source reported none; it stays `None` for unknown or local models.
+    /// Reported cost or a list-price estimate. Log parsers price individual requests
+    /// before aggregating across model switches. The hub also prices unpriced usage.
+    /// Unknown and local models have no estimate.
     pub cost_usd: Option<f64>,
 }
 
