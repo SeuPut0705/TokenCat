@@ -15,6 +15,12 @@ struct MetricStrip: View {
                        cost: snapshot?.total_cost_usd_today.map { language.format(.cost, String(format: "$%.2f", $0)) } ?? language[.missing])
                 Divider()
                 metric(.speed, "bolt.fill", Display.speed(snapshot?.aggregate_measured_tps))
+                    .overlay(alignment: .top) {
+                        SourceSparks(source: .speed(measured: snapshot?.aggregate_measured_tps,
+                                                    working: snapshot?.working_session_count ?? 0))
+                            .frame(height: 38)
+                            .offset(y: -38)
+                    }
             }
             .frame(height: 45)
         }
@@ -108,7 +114,13 @@ struct SessionRow: View {
             .fixedSize()
         }
         .lineLimit(1)
-        .padding(.horizontal, kit.sm)
+        .padding(.leading, kit.sm)
+        .padding(.trailing, 10)
+        .overlay(alignment: .trailing) {
+            SourceSparks(source: .row(state: session.state, speed: session.speed),
+                         phase: Double(session.id.hashValue & 255) / 256)
+                .frame(width: 9)
+        }
         .accessibilityElement(children: .combine)
     }
 }
