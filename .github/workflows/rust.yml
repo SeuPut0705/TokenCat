@@ -1,22 +1,30 @@
-# Checks the TokenCat v2 workspace (crates/ + the Tauri app in app/) on pushes and pull requests, on both release
-# platforms, so a compile error, a failing test or a broken --self-test shows up before a version bump. The release
-# build itself is release.yml.
+# CI and Release build and test the same native packages. Only Release uploads them.
 name: Rust
 
 on:
   push:
     branches: [main, v2-rust]
-    paths: ['crates/**', 'app/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/rust.yml']
+    paths: ['crates/**', 'ui/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/rust.yml']
   pull_request:
-    paths: ['crates/**', 'app/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/rust.yml']
+    paths: ['crates/**', 'ui/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/rust.yml']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+    outputs:
+      windows_sha256:
+        value: ${{ jobs.windows.outputs.sha256 }}
+      macos_sha256:
+        value: ${{ jobs.macos.outputs.sha256 }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: rust-${{ github.ref }}
-  cancel-in-progress: true
+  group: native-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !inputs.version }}
 
 defaults:
   run:
@@ -24,50 +32,128 @@ defaults:
 
 env:
   CARGO_TERM_COLOR: always
+  RUSTUP_TOOLCHAIN: stable
+  VERSION: ${{ inputs.version }}
 
 jobs:
-  check:
-    name: 빌드와 검사 (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  windows:
+    name: Windows 빌드
+    runs-on: windows-latest
     timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.zip.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Rust 도구
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
-          rustc --version
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-
-      - name: 프런트엔드 빌드
-        working-directory: app
-        run: |
-          npm ci
-          npm run build
 
       - name: 테스트
         run: cargo test --workspace --locked
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: 릴리스 빌드
-        run: cargo build --release -p tokencat-app --locked
+      - name: .NET 10 SDK 선택
+        shell: pwsh
+        run: |
+          '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}' | Set-Content global.json
+          dotnet --version
+
+      # package.ps1 builds tokencat-ffi, embeds it in a self-contained .NET single file,
+      # verifies ProductVersion and --self-test, then checks the two flat ZIP entries.
+      - name: Windows 앱 빌드·자체 검사·압축
+        id: zip
+        shell: pwsh
+        run: |
+          ./ui/windows/package.ps1 -ExpectedVersion $env:VERSION
+          $zip = 'ui/windows/dist/TokenCat-Windows.zip'
+          $sha256 = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Output "$zip $((Get-Item $zip).Length) bytes, SHA-256 $sha256"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "sha256=$sha256"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: inputs.version != ''
+        with:
+          name: windows-release
+          path: ui/windows/dist/TokenCat-Windows.zip
+          retention-days: 1
+          if-no-files-found: error
+
+  macos:
+    name: macOS 빌드
+    runs-on: macos-latest
+    timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.zip.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-directories: ui/macos/.build/cargo
+
+      - name: 테스트
+        run: cargo test --workspace --locked
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Universal 앱 빌드
+        run: |
+          xcodebuild -version
+          ./ui/macos/build-app.sh
+          echo "APP=ui/macos/dist/TokenCat.app" >> "$GITHUB_ENV"
+
+      - name: Swift 테스트
+        run: swift test --package-path ui/macos
+
+      - name: 번들·서명·공용 UI 키트 확인
+        run: |
+          plist="$APP/Contents/Info.plist"
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "tokencat-ffi") | .version')
+          [[ -n "$version" && "$version" == "${VERSION:-$version}" ]]
+          [[ $(plutil -extract CFBundleIdentifier raw "$plist") == dev.seuput.TokenCat ]]
+          [[ $(plutil -extract CFBundleShortVersionString raw "$plist") == "$version" ]]
+          [[ $(plutil -extract LSUIElement raw -expect bool "$plist") == true ]]
+          lipo "$APP/Contents/MacOS/TokenCat" -verify_arch arm64 x86_64
+          for source in ui/kit/*.json; do
+            cmp "$source" "$APP/Contents/Resources/kit/${source##*/}"
+          done
+          codesign --verify --deep --strict --verbose=2 "$APP"
 
       - name: 자체 검사
         run: |
-          exe=target/release/TokenCat
-          [[ -f $exe.exe ]] && exe=$exe.exe
-          "./$exe" --self-test
+          "$APP/Contents/MacOS/TokenCat" --self-test
+          if /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+            /usr/bin/arch -x86_64 "$APP/Contents/MacOS/TokenCat" --self-test
+          else
+            echo "::warning::Rosetta가 없어 x86_64 자체 검사를 건너뜁니다."
+          fi
+
+      - name: 압축
+        id: zip
+        run: |
+          ditto -c -k --norsrc --keepParent "$APP" TokenCat-macOS.zip
+          # Exactly one top-level item, TokenCat.app, as the v0.x updater requires after `ditto -x -k`.
+          check=$(mktemp -d)
+          ditto -x -k TokenCat-macOS.zip "$check"
+          top=$(ls -A "$check")
+          if [[ $top != "TokenCat.app" ]]; then
+            echo "::error::TokenCat-macOS.zip 최상위 항목이 '$top'입니다."
+            exit 1
+          fi
+          codesign --verify --deep --strict "$check/TokenCat.app"
+          rm -rf "$check"
+          # The legacy name for Mac apps up to 0.18.1: the same bytes, so the same digest.
+          cp TokenCat-macOS.zip TokenCat.zip
+          sha256=$(shasum -a 256 TokenCat-macOS.zip | cut -d ' ' -f 1)
+          echo "TokenCat-macOS.zip $(stat -f %z TokenCat-macOS.zip) bytes, SHA-256 $sha256"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: inputs.version != ''
+        with:
+          name: macos-release
+          path: |
+            TokenCat-macOS.zip
+            TokenCat.zip
+          retention-days: 1
+          if-no-files-found: error

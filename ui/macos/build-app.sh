@@ -18,6 +18,7 @@ done
 mkdir -p .build/rust
 xcrun lipo -create "$CARGO_TARGET_DIR/${targets[0]}/release/$archive" \
     "$CARGO_TARGET_DIR/${targets[1]}/release/$archive" -output ".build/rust/$archive"
+xcrun lipo ".build/rust/$archive" -verify_arch arm64 x86_64
 
 binaries=()
 for arch in arm64 x86_64; do
@@ -31,7 +32,7 @@ exe="$app/Contents/MacOS/TokenCat"
 plist="$app/Contents/Info.plist"
 mkdir -p "$app/Contents/MacOS"
 xcrun lipo -create "${binaries[@]}" -output "$exe"
-xcrun lipo -verify_arch arm64 x86_64 "$exe"
+xcrun lipo "$exe" -verify_arch arm64 x86_64
 cp Info.plist "$plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$plist"
 plutil -replace CFBundleVersion -string "$version" "$plist"
@@ -49,5 +50,5 @@ for source in "$root"/ui/kit/*.json; do
     fi
 done
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 echo "Built $PWD/$app ($version)"

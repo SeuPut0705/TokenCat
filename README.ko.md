@@ -1,18 +1,18 @@
 [English](README.md) · 한국어
 
 <p align="center">
-  <img src="docs/images/icon.png" width="128" height="128" alt="TokenCat 앱 아이콘">
+  <img src="docs/images/icon.png" width="128" height="128" alt="TokenPet">
 </p>
 
-<h1 align="center">TokenCat</h1>
+<h1 align="center">TokenPet</h1>
 
 <p align="center">
-  <b>이 컴퓨터의 모든 AI 에이전트와 LLM 앱이 지금 무엇을 하는지<br>메뉴 막대·알림 영역의 픽셀 고양이가 알려 줍니다.</b>
+  <b>이 컴퓨터의 모든 AI 에이전트와 LLM 앱이 지금 무엇을 하는지<br>메뉴 막대·알림 영역의 픽셀 펫이 알려 줍니다.</b>
 </p>
 
 <p align="center">
   <a href="https://github.com/seuput-inc/TokenCat/releases/latest"><img alt="최신 릴리스" src="https://img.shields.io/github/v/release/seuput-inc/TokenCat?style=flat-square&label=release&color=4b55c8"></a>
-  <img alt="Rust · Tauri v2" src="https://img.shields.io/badge/Rust-Tauri%20v2-3b4252?style=flat-square">
+  <img alt="Rust · WPF · SwiftUI" src="https://img.shields.io/badge/Rust-WPF%20%2B%20SwiftUI-3b4252?style=flat-square">
   <img alt="macOS · Windows" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows-4b55c8?style=flat-square">
   <img alt="개인정보: 로컬 데이터" src="https://img.shields.io/badge/privacy-local%20data-4b55c8?style=flat-square">
   <a href="LICENSE"><img alt="MIT 라이선스" src="https://img.shields.io/badge/license-MIT-3b4252?style=flat-square"></a>
@@ -23,30 +23,30 @@
   &nbsp;
   <a href="https://github.com/seuput-inc/TokenCat/releases/latest/download/TokenCat-Windows.zip"><img alt="Windows용 내려받기" src="https://img.shields.io/badge/Download-Windows%2010%2F11-3b4252?style=for-the-badge"></a>
   <br>
-  <sub>무료 오픈 소스 · <a href="#설치">설치</a> · <a href="#v0x에서-업데이트">v0.x에서 업데이트</a></sub>
+  <sub>무료 오픈 소스 · <a href="#설치">설치</a> · <a href="#tokencat에서-업데이트">TokenCat에서 업데이트</a></sub>
 </p>
 
 <p align="center">
-  <img src="app/previews/flyout-dark.png" width="320" alt="어두운 테마의 TokenCat v2 트레이 플라이아웃: 고양이 기분, 출처·상태가 붙은 실시간 세션, 출력 토큰">
+  <a href="ui/windows/previews/widget-dark.png"><img src="ui/windows/previews/widget-dark.png" width="368" alt="Windows 플로팅 미니 위젯"></a>
+</p>
+
+<p align="center">
+  <a href="ui/windows/previews/flyout-dark.png"><img src="ui/windows/previews/flyout-dark.png" width="340" alt="세션 대시보드와 실측 토큰 속도"></a>
   &nbsp;
-  <img src="app/previews/dashboard-light-en.png" width="460" alt="밝은 테마의 TokenCat v2 대시보드(영어)">
+  <a href="ui/windows/previews/settings-dark.png"><img src="ui/windows/previews/settings-dark.png" width="340" alt="테마, 언어와 여섯 가지 펫"></a>
 </p>
 
 <p align="center">
-  <img src="app/previews/widget-dark.png" width="380" alt="어두운 테마의 TokenCat 플로팅 미니 위젯">
-  &nbsp;
-  <img src="app/previews/widget-light.png" width="380" alt="밝은 테마의 TokenCat 플로팅 미니 위젯">
-</p>
-
-<p align="center">
-  <img src="app/previews/cat-skins.png" width="560" alt="TokenCat 고양이 스킨 4종">
+  <a href="ui/windows/previews/motion-dark.png"><img src="ui/windows/previews/motion-dark.png" width="640" alt="속도와 클릭에 따른 펫 동작"></a>
+  <br>
+  <sub>Windows 네이티브 앱에서 예시 데이터로 렌더링한 화면입니다.</sub>
 </p>
 
 <p align="center">
   <a href="#감지하는-것">감지</a> ·
   <a href="#개인정보와-정직한-수치">개인정보</a> ·
   <a href="#설치">설치</a> ·
-  <a href="#v0x에서-업데이트">v0.x에서 업데이트</a> ·
+  <a href="#tokencat에서-업데이트">TokenCat에서 업데이트</a> ·
   <a href="#구조">구조</a> ·
   <a href="#개발">개발</a> ·
   <a href="#릴리스">릴리스</a>
@@ -54,13 +54,13 @@
 
 ---
 
-코딩 에이전트 몇 개, IDE 어시스턴트, LLM API를 부르는 파이썬 스크립트를 함께 돌리다 보면 어느 것이 일하고 있고 어느 것이 내 답을 기다리는지 놓치기 쉽습니다. TokenCat은 이 모두를 트레이 아이콘 하나에 모읍니다. 고양이가 걸으면 작업 중이고, 나를 바라보면 입력이 필요한 세션이 있다는 뜻입니다. 누르면 세션별 상태와 출력 토큰, 그리고 실제로 측정된 경우에만 현재 속도를 보여 줍니다.
+**TokenPet v2.1.0**은 여러 AI 에이전트가 지금 어떤 일을 하는지 한곳에 보여 줍니다. Windows 알림 영역이나 macOS 메뉴 막대의 펫을 누르면 작업 중인 세션과 입력을 기다리는 세션, 토큰 사용량과 실측 속도를 확인할 수 있습니다. 여섯 마리 중 원하는 펫을 고르고 대시보드에서 눌러 보세요.
 
-**TokenCat v2**는 새로 쓴 버전입니다. Rust로 만든 중앙 허브 하나가 모든 출처를 하나의 세션 목록으로 모으고, 네이티브 Tauri v2 앱(macOS 메뉴 막대, Windows 알림 영역)이 이를 보여 줍니다. 같은 릴리스가 설치된 모든 v0.x를 그 자리에서 업데이트합니다.
+Windows의 WPF와 macOS의 SwiftUI가 같은 Rust 코어에 직접 연결됩니다. 두 앱 모두 웹뷰가 필요 없습니다. 기존 TokenCat 사용자는 앱에서 바로 [업데이트](#tokencat에서-업데이트)할 수 있습니다.
 
 ## 감지하는 것
 
-TokenCat은 지원 앱 목록이 없어도 LLM과 통신하는 프로그램을 알아챕니다. 허브에는 네 가지 출처가 들어오며, 위에서부터 자세한 순입니다.
+TokenPet은 지원 앱 목록이 없어도 LLM과 통신하는 프로그램을 알아챕니다. 허브에는 네 가지 출처가 들어오며, 위에서부터 자세한 순입니다.
 
 | 출처 | 얻는 정보 | 방법 |
 |---|---|---|
@@ -98,18 +98,18 @@ curl -s http://127.0.0.1:16493/v1/events -H 'content-type: application/json' \
 
 ### macOS
 
-Apple silicon과 Intel Mac(universal 바이너리).
+macOS 13 이상을 사용하는 Apple silicon 및 Intel Mac을 지원합니다.
 
 1. **TokenCat-macOS.zip**을 내려받아 풀고 `TokenCat.app`을 **응용 프로그램** 폴더로 옮깁니다.
 2. Apple 공증이 없는 ad-hoc 서명 앱이라 한 번 허용해야 합니다. macOS 15 이상은 앱을 연 뒤 **시스템 설정 › 개인정보 보호 및 보안 › 그래도 열기**, 이전 버전은 앱을 Control-클릭하고 **열기**를 고릅니다.
 
 ### Windows
 
-Windows 10과 11(x64). 설치 프로그램은 없습니다. Microsoft Edge WebView2 런타임을 쓰며, Windows 11에는 기본으로 들어 있습니다.
+Windows 10 및 11(x64)을 지원합니다. 단일 실행 파일에 .NET 10 런타임과 Rust 코어가 포함돼 별도 설치가 필요 없습니다.
 
 1. **TokenCat-Windows.zip**(`TokenCat.exe`, `LICENSE`)을 `%LOCALAPPDATA%\Programs\TokenCat`에 풀고 그곳에서 `TokenCat.exe`를 실행합니다. 압축 파일 안이나 임시 폴더에서 실행하면 스스로 업데이트할 수 없습니다.
 2. 코드 서명이 없는 앱이라 SmartScreen이 뜨면 **추가 정보 › 실행**을 누릅니다. Windows 11에서 스마트 앱 컨트롤이 켜져 있으면 서명하지 않은 앱은 실행되지 않습니다.
-3. Windows 11은 새 트레이 아이콘을 **^** 안에 넣습니다. 고양이를 작업 표시줄로 끌어 두면 계속 보입니다.
+3. Windows 11은 새 트레이 아이콘을 **^** 안에 넣습니다. 펫을 작업 표시줄로 끌어 두면 계속 보입니다.
 
 ### 설정과 데이터
 
@@ -117,23 +117,20 @@ Windows 10과 11(x64). 설치 프로그램은 없습니다. Microsoft Edge WebVi
 |---|---|---|
 | v2 설정 | `%LOCALAPPDATA%\TokenCat\v2-config.json` | `~/Library/Application Support/TokenCat/v2-config.json` |
 
-설정 화면에서 OS 감지, OTLP 수집, Momo 수집기, 자동 업데이트 확인을 켜고 끄며 언어(한국어/영어)를 고릅니다. 유휴·만료 시간과 에이전트 홈 환경변수 재정의(`idle_timeout_secs`, `stale_timeout_secs`, `env_overrides`)는 같은 파일에 있습니다.
+설정에서 펫, 테마와 언어를 고르고 업데이트를 확인합니다. 공용 설정 파일에는 수집기, 자동 업데이트 확인, 유휴·만료 시간과 에이전트 홈 경로 설정이 들어 있습니다.
 
-## v0.x에서 업데이트
+## TokenCat에서 업데이트
 
-할 일이 없습니다. v2 릴리스가 게시되면 TokenCat 0.9.0 이상은 다른 업데이트와 똑같이(**업데이트** 버튼 또는 자동 확인) v2를 제안합니다. v2가 v0.x 업데이터가 검증하는 릴리스 계약을 그대로 지키기 때문입니다.
+TokenCat v2.0.x와 v0.26.0에서 **업데이트**를 누르거나 자동 확인 알림을 따라가세요. 기존 앱이 설치된 위치에서 교체된 뒤 다시 실행됩니다. v2 설정은 그대로 사용하고, v0.x의 언어와 자동 업데이트 설정은 한 번 가져옵니다. 로컬 수집 주소도 `127.0.0.1:16493`으로 유지됩니다.
 
-- 같은 태그 형식(`v<X.Y.Z>`), 자산 이름(`TokenCat-macOS.zip`, `TokenCat-Windows.zip`, 0.18.1 이하 Mac 앱용 `TokenCat.zip`), zip 구성(최상위 `TokenCat.app`, 평평한 `TokenCat.exe` + `LICENSE`);
-- 같은 식별·버전 검사: macOS는 번들 ID `dev.seuput.TokenCat`과 `CFBundleShortVersionString`, Windows는 `ProductVersion`, universal이며 코드 서명이 유효한 번들, 모든 자산의 GitHub SHA-256 digest.
-
-앱은 같은 자리(`/Applications/TokenCat.app` 또는 `%LOCALAPPDATA%\Programs\TokenCat\TokenCat.exe`)에서 교체되어 다시 실행되고, v2가 v0.x 업데이트의 잔여 파일(`TokenCat.exe.old`, `TokenCat.update\`)을 정리합니다. 언어와 자동 업데이트 설정은 v0.x에서 한 번 가져오며 v0.x 파일은 읽기만 합니다. v0.x가 클라이언트에 추가한 OTLP 설정은 v2도 같은 `127.0.0.1:16493`에서 들으므로 그대로 동작합니다. v2 자체 업데이트도 같은 방식이며, SHA-256 검증은 필수이고 백업과 롤백을 합니다.
+기존 업데이터가 새 앱을 인식하도록 파일 이름과 형식을 유지합니다. Windows ZIP의 최상위에는 `TokenCat.exe`와 `LICENSE`가 있습니다. Mac ZIP에는 번들 ID가 `dev.seuput.TokenCat`인 `TokenCat.app`이 있습니다. 구형 Mac용 `TokenCat.zip`은 `TokenCat-macOS.zip`과 내용이 같습니다. 각 파일은 설치 전에 SHA-256으로 검증합니다.
 
 ## 구조
 
 ```text
                  ┌──────────────── tokencat-daemon (CentralRuntime) ────────────────┐
  에이전트 로그 ► │ tokencat-parsers   ─┐                                            │
- OTLP / 이벤트 ► │ tokencat-ingest    ─┼──► tokencat-core CentralHub ──► 스냅샷 ────┼──► app/ (Tauri v2 트레이 + 대시보드)
+ OTLP / 이벤트 ► │ tokencat-ingest    ─┼──► tokencat-core CentralHub ──► 스냅샷 ────┼──► tokencat-ffi → WPF / SwiftUI
  OS 소켓 ──────► │ tokencat-detectors ─┤        (하나의 세션 목록)                  │    tokencatd (헤드리스)
  GitHub ───────► │ tokencat-updater   ─┘                                            │
                  └──────────────────────────────────────────────────────────────────┘
@@ -147,49 +144,47 @@ Windows 10과 11(x64). 설치 프로그램은 없습니다. Microsoft Edge WebVi
 | `crates/tokencat-parsers` | 파일 감시가 붙은 세션 로그 파서(Claude Code, Codex, omp, Antigravity)와 Momo 수집기 |
 | `crates/tokencat-updater` | GitHub 릴리스 클라이언트, SHA-256 검증, 안전한 압축 해제와 롤백 가능한 제자리 교체, v0.x 설정 가져오기 |
 | `crates/tokencat-daemon` | 수집기를 하나의 허브로 묶는 `CentralRuntime`, 설정 저장소, 헤드리스 `tokencatd` 실행 파일 |
-| `app/` | Tauri v2 + React 앱: 트레이 아이콘, 플라이아웃, 대시보드(`app/src-tauri`가 `tokencat-app` 크레이트, 실행 파일 `TokenCat`). [`app/README.md`](app/README.md) 참고 |
-| `app/previews/` | 데모 데이터로 렌더링한 스크린샷 |
-| `Assets/` | 원본 픽셀 아트(러너 시트·머리·아이콘)와 결정적 생성기 |
-| `v0.26.0` 태그 | v0.x 앱(macOS용 Swift, Windows용 .NET). v2에서 제거했고 Git 기록에 남아 있습니다 |
-
-미리보기(`?demo=1`로 렌더링): [플라이아웃, 어두운 테마](app/previews/flyout-dark.png) · [플라이아웃, 밝은 테마](app/previews/flyout-light.png) · [대시보드, 어두운 테마](app/previews/dashboard-dark.png) · [대시보드, 밝은 테마(영어)](app/previews/dashboard-light-en.png) · [설정, 어두운 테마](app/previews/settings-dark.png) · [위젯, 어두운 테마](app/previews/widget-dark.png) · [위젯, 밝은 테마](app/previews/widget-light.png) · [고양이 스킨](app/previews/cat-skins.png)
+| `crates/tokencat-ffi` | 수집기 시작·종료, 스냅샷 구독, 시스템 지표, 설정과 업데이트를 제공하는 C 인터페이스 |
+| [`ui/kit/`](ui/kit/) | 두 앱이 공유하는 디자인 토큰, 한영 문구와 픽셀 펫 프레임 |
+| [`ui/windows/`](ui/windows/) | .NET 10 WPF 위젯과 플라이아웃, WinForms 트레이 아이콘 및 [미리보기](ui/windows/previews/) |
+| [`ui/macos/`](ui/macos/) | AppKit 메뉴 막대 아이콘과 SwiftUI 팝오버 |
 
 ## 개발
 
-안정 Rust 도구 체인(1.88 이상, edition 2024)과 Node.js 24가 필요합니다. Windows는 MSVC 빌드 도구, macOS는 Xcode 명령줄 도구가 필요합니다.
+저장소 루트에서 안정 버전 Rust와 Cargo로 공용 코어를 검사합니다. 헤드리스 허브만 검사하려면 세 번째 명령을 사용하세요.
 
 ```sh
-# 프런트엔드 먼저: cargo가 app/dist를 실행 파일에 넣습니다.
-cd app && npm ci && npm run build && cd ..
-
 cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked
-
-# 데스크톱 앱 (실행 파일: target/release/TokenCat 또는 TokenCat.exe)
-cargo build --release -p tokencat-app --locked
-target/release/TokenCat --self-test        # 격리된 허브 종단 간 검사 + 앱 설정·리소스 검사, PASS 출력 후 종료 코드 0
-
-# 헤드리스 허브
-cargo run -p tokencat-daemon --bin tokencatd -- --self-test
-cargo run -p tokencat-daemon --bin tokencatd -- --daemon     # Ctrl+C까지 허브 실행
-cargo run -p tokencat-daemon --bin tokencatd -- --snapshot   # 현재 스냅샷을 JSON으로 출력
+cargo run --locked -p tokencat-daemon --bin tokencatd -- --self-test
 ```
 
-UI 작업: `cd app && npm run dev`는 Tauri IPC가 없으면 데모 데이터로 브라우저 미리보기를 열고, `npm run tauri dev`는 Vite 개발 서버로 앱을 실행합니다. macOS에서는 `app/`에서 `npx tauri build --bundles app`으로 `TokenCat.app`을 만듭니다. `TOKENCAT_LOG=debug`로 stderr 로그를 볼 수 있습니다.
+### Windows · .NET 10 SDK + Rust MSVC
 
-CI: [`rust.yml`](.github/workflows/rust.yml)이 `crates/`나 `app/`이 바뀔 때마다 Windows와 macOS에서 테스트, clippy, 릴리스 빌드, `--self-test`를 실행합니다.
+```powershell
+./ui/windows/package.ps1
+```
+
+스크립트는 `tokencat_ffi.dll`을 내장한 단일 실행 파일을 발행하고, 버전과 `--self-test`를 확인한 뒤 `ui/windows/dist/TokenCat-Windows.zip`을 만듭니다. [Windows 개발 안내](ui/windows/README.md)에서 미리보기 렌더링 방법을 확인하세요.
+
+### macOS · Xcode + rustup + Python 3
+
+```sh
+./ui/macos/build-app.sh
+swift test --package-path ui/macos
+ui/macos/dist/TokenCat.app/Contents/MacOS/TokenCat --self-test
+```
+
+빌드 스크립트가 arm64와 x86_64용 Rust 정적 라이브러리와 Swift 실행 파일을 빌드하고 `ui/kit/*.json`을 번들에 넣은 뒤 ad-hoc 서명을 검증합니다.
 
 ## 릴리스
 
-[`release.yml`](.github/workflows/release.yml)은 `main`에서 버전이 바뀌면 릴리스를 게시합니다.
+1. 루트 `Cargo.toml`의 `[workspace.package]` 버전을 변경합니다. Windows의 `ProductVersion`과 macOS의 `CFBundleShortVersionString`은 이 값을 사용합니다.
+2. `cargo check --workspace`로 `Cargo.lock`을 갱신하고 [변경 기록](CHANGELOG.md)에 `## X.Y.Z` 항목을 작성합니다.
+3. 변경 사항을 `main`에 병합합니다. [Release](.github/workflows/release.yml)가 [Rust](.github/workflows/rust.yml)의 두 네이티브 앱 빌드, 자체 검사와 패키지 검증을 실행합니다. 초안에 업로드된 파일 세 개의 SHA-256을 확인한 뒤 최신 정식 릴리스로 게시합니다.
 
-1. **세 파일 모두** 같은 버전으로 바꿉니다: `Cargo.toml`(`[workspace.package] version`), `app/src-tauri/tauri.conf.json`(`version`), `app/package.json`(`cd app && npm version --no-git-tag-version <X.Y.Z>`로 `package-lock.json`도 함께 바뀝니다).
-2. `Cargo.lock`을 갱신합니다(`cargo check --workspace`). 모든 빌드가 `--locked`로 실행됩니다.
-3. [`CHANGELOG.md`](CHANGELOG.md)에 `## <X.Y.Z>` 항목을 추가합니다. 릴리스 노트가 됩니다.
-4. `main`에 병합합니다. 워크플로는 버전이 서로 같은지, 태그가 아직 없는지, 최신 릴리스보다 새 버전인지 확인한 뒤 두 플랫폼을 빌드·검사하고(테스트, clippy, `--self-test`, `ProductVersion`, `Info.plist` 번들 ID와 버전, universal 바이너리, 코드 서명, zip 구성), 초안을 게시해 GitHub digest를 확인한 다음에야 최신 릴리스로 만듭니다.
-
-평범한 `X.Y.Z` 버전만 게시합니다. `2.0.0-alpha.1` 같은 프리릴리스 버전은 두 빌드를 리허설로 실행하지만 릴리스하지 않습니다. v0.x 업데이터가 이를 `2.0.0`으로 읽기 때문입니다.
+기존 최신 버전보다 높은 `X.Y.Z`만 게시합니다. 프리릴리스는 빌드와 검사만 진행합니다.
 
 ## 라이선스
 
-이 저장소의 소스와 TokenCat이 만든 에셋은 [MIT 라이선스](LICENSE)로 공개합니다. TokenCat은 RunCat의 이미지나 코드를 쓰지 않으며, 어떤 AI 제공자나 에이전트의 공식 도구도 아닙니다.
+이 저장소의 소스와 TokenPet이 만든 에셋은 [MIT 라이선스](LICENSE)로 공개합니다. TokenPet은 RunCat의 이미지나 코드를 쓰지 않으며, 어떤 AI 제공자나 에이전트의 공식 도구도 아닙니다.

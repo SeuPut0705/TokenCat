@@ -8,11 +8,10 @@ members = [
     "crates/tokencat-updater",
     "crates/tokencat-daemon",
     "crates/tokencat-ffi",
-    "app/src-tauri",
 ]
 
 [workspace.package]
-version = "2.0.2"
+version = "2.1.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/seuput-inc/TokenCat"

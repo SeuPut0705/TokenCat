@@ -2,6 +2,15 @@
 
 The release workflow puts the `## <version>` entry into that version's release notes. · 릴리스 워크플로가 `## <버전>` 항목을 그 버전의 릴리스 노트에 넣습니다.
 
+## 2.1.0
+
+**TokenPet for Windows and macOS · Windows와 macOS용 TokenPet**
+
+- Windows now uses a native .NET 10 tray, floating widget and flyout. macOS uses a SwiftUI menu bar popover on Apple silicon and Intel. Neither app needs a WebView. · Windows는 .NET 10으로 만든 트레이, 플로팅 위젯과 플라이아웃을 제공합니다. Apple silicon과 Intel Mac에서는 SwiftUI 메뉴 막대 팝오버를 사용합니다. 두 앱 모두 웹뷰가 필요 없습니다.
+- Choose from six pixel pets. Their pace reflects measured token speed and concurrent work. Click a pet to make it jump and show hearts. · 픽셀 펫 여섯 마리 중 하나를 골라 보세요. 실측 토큰 속도와 동시 작업 수에 따라 움직임이 달라지고, 클릭하면 펫이 뛰어오르며 하트가 나타납니다.
+- Both apps use the same Rust core through `tokencat-ffi` for session collection, usage, system metrics and updates. They share colors, spacing, Korean and English labels, and pet frames in `ui/kit/`. · 두 앱은 `tokencat-ffi`를 통해 같은 Rust 코어에서 세션 수집, 사용량 집계, 시스템 지표 측정과 업데이트를 처리합니다. 색상, 간격, 한영 문구와 펫 프레임은 `ui/kit/`에서 공유합니다.
+- TokenCat v2.0.x and v0.26.0 can update in place. The downloads, `TokenCat.exe` and `TokenCat.app` keep their existing names. · TokenCat v2.0.x와 v0.26.0에서 기존 업데이트 기능으로 설치할 수 있습니다. 다운로드 파일 이름과 `TokenCat.exe`, `TokenCat.app` 이름을 유지했습니다.
+
 ## 2.0.2
 
 **New pixel-art cat mascot · 새 픽셀 아트 고양이 마스코트**
