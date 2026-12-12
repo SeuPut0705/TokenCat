@@ -1,0 +1,2 @@
+// SwiftPM keeps system targets inside the package. Import the Rust-owned map verbatim.
+extern module TokenCatFFI "../../../../crates/tokencat-ffi/include/module.modulemap"
