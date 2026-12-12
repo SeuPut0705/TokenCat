@@ -1,0 +1,17 @@
+<Window x:Class="TokenPet.FlyoutWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:kit="clr-namespace:TokenPet.UIKit"
+    Style="{StaticResource FlyoutSurface}" AllowsTransparency="True"
+    Deactivated="Dismiss" PreviewKeyDown="HandleKey">
+    <Grid Margin="{DynamicResource GapLg}">
+        <Border Style="{StaticResource ShadowFrame}" Margin="0"/>
+        <DockPanel Margin="{DynamicResource GapLg}">
+            <kit:FlyoutHeader DockPanel.Dock="Top" x:Name="Header"/>
+            <Grid>
+                <kit:DashboardView x:Name="Dashboard"/>
+                <kit:SettingsView x:Name="SettingsPage" Visibility="Collapsed"/>
+            </Grid>
+        </DockPanel>
+    </Grid>
+</Window>

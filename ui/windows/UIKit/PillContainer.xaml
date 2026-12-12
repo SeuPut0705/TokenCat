@@ -1,0 +1,29 @@
+<UserControl x:Class="TokenPet.UIKit.PillContainer"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:kit="clr-namespace:TokenPet.UIKit">
+    <Grid Cursor="Hand" AutomationProperties.Name="{DynamicResource L.openWidget}">
+        <Border Style="{StaticResource ShadowFrame}" CornerRadius="{DynamicResource RadiusPill}"/>
+        <Grid Margin="14,12,20,12" SizeChanged="ClipContent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="64"/>
+                <ColumnDefinition Width="42"/>
+                <ColumnDefinition/>
+                <ColumnDefinition/>
+                <ColumnDefinition/>
+                <ColumnDefinition Width="62"/>
+            </Grid.ColumnDefinitions>
+            <kit:PetStageCard x:Name="Stage" IsHitTestVisible="False" Focusable="False"/>
+            <kit:MetricTile Grid.Column="1" x:Name="Ai" Symbol="ai" LabelKey="ai" Compact="True"/>
+            <kit:MetricTile Grid.Column="2" x:Name="Cpu" Symbol="cpu" LabelKey="cpu" Compact="True"/>
+            <kit:MetricTile Grid.Column="3" x:Name="Ram" Symbol="ram" LabelKey="ram" Compact="True"/>
+            <kit:MetricTile Grid.Column="4" x:Name="Disk" Symbol="disk" LabelKey="disk" Compact="True"/>
+            <kit:MetricTile Grid.Column="5" x:Name="Avg" Symbol="speed" LabelKey="avg" Compact="True"/>
+            <Border Grid.Column="1" Style="{StaticResource Divider}" HorizontalAlignment="Left"/>
+            <Border Grid.Column="2" Style="{StaticResource Divider}" HorizontalAlignment="Left"/>
+            <Border Grid.Column="3" Style="{StaticResource Divider}" HorizontalAlignment="Left"/>
+            <Border Grid.Column="4" Style="{StaticResource Divider}" HorizontalAlignment="Left"/>
+            <Border Grid.Column="5" Style="{StaticResource Divider}" HorizontalAlignment="Left"/>
+        </Grid>
+    </Grid>
+</UserControl>
