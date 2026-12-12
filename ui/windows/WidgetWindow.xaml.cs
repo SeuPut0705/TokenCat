@@ -1,5 +1,4 @@
 using System.Windows.Input;
-using System.Windows.Media.Imaging;
 
 namespace TokenPet;
 
@@ -11,19 +10,8 @@ public partial class WidgetWindow : Window
 
     public WidgetWindow() => InitializeComponent();
 
-    internal void Frame(BitmapSource source) => PetImage.Source = source;
-
-    internal void Render(Snapshot snapshot, Metrics metrics)
-    {
-        Ai.Text = snapshot.ActiveSessionCount.ToString();
-        AiLabel.Foreground = Palette.Brush(snapshot.WorkingSessionCount > 0 ? "Mint" : "Secondary");
-        Ai.Foreground = Palette.Brush(snapshot.WorkingSessionCount > 0 ? "Mint" : "Primary");
-        Cpu.Text = $"{metrics.CpuPercent}%";
-        Ram.Text = $"{metrics.RamPercent}%";
-        Disk.Text = $"{metrics.DiskPercent}%";
-        Disk.Foreground = Palette.Brush(metrics.DiskPercent >= 90 ? "Amber" : "Primary");
-        Avg.Text = Wire.Rate(snapshot.AggregateMeasuredTps);
-    }
+    internal Pet Pet { get; set; }
+    internal void Render(Snapshot snapshot, Metrics metrics) => Pill.Render(Pet, snapshot, metrics);
 
     void Press(object sender, MouseButtonEventArgs e)
     {
@@ -46,7 +34,11 @@ public partial class WidgetWindow : Window
     void Release(object sender, MouseButtonEventArgs e)
     {
         ReleaseMouseCapture();
-        if (press != null) Clicked?.Invoke();
+        if (press != null)
+        {
+            Pill.Stage.React();
+            Clicked?.Invoke();
+        }
         press = null;
     }
 }

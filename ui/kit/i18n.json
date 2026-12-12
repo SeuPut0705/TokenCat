@@ -61,7 +61,19 @@
     "version": "v{0}",
     "updated": "업데이트 완료",
     "checkHint": "업데이트를 확인해 보세요",
-    "pet": "캐릭터"
+    "pet": "캐릭터",
+    "provider_claude_code": "Claude Code",
+    "provider_codex": "Codex",
+    "provider_omp": "omp",
+    "provider_momo": "Momo",
+    "provider_antigravity": "Antigravity",
+    "provider_open_code": "OpenCode",
+    "provider_cursor": "Cursor",
+    "provider_gemini": "Gemini",
+    "provider_qwen": "Qwen",
+    "provider_cline": "Cline",
+    "provider_ollama": "Ollama",
+    "provider_lm_studio": "LM Studio"
   },
   "en": {
     "open": "Open TokenPet",
@@ -125,6 +137,18 @@
     "version": "v{0}",
     "updated": "Updated",
     "checkHint": "Check for updates",
-    "pet": "Pet"
+    "pet": "Pet",
+    "provider_claude_code": "Claude Code",
+    "provider_codex": "Codex",
+    "provider_omp": "omp",
+    "provider_momo": "Momo",
+    "provider_antigravity": "Antigravity",
+    "provider_open_code": "OpenCode",
+    "provider_cursor": "Cursor",
+    "provider_gemini": "Gemini",
+    "provider_qwen": "Qwen",
+    "provider_cline": "Cline",
+    "provider_ollama": "Ollama",
+    "provider_lm_studio": "LM Studio"
   }
 }

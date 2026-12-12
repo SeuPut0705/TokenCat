@@ -1,0 +1,46 @@
+<UserControl x:Class="TokenPet.UIKit.SettingsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:kit="clr-namespace:TokenPet.UIKit">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="42"/>
+            <RowDefinition Height="42"/>
+            <RowDefinition Height="36"/>
+            <RowDefinition Height="142"/>
+            <RowDefinition Height="14"/>
+            <RowDefinition Height="46"/>
+            <RowDefinition/>
+        </Grid.RowDefinitions>
+        <StackPanel Orientation="Horizontal">
+            <kit:Glyph Symbol="theme" Margin="0,0,7,0"/>
+            <TextBlock Text="{DynamicResource L.theme}" Style="{StaticResource Label}"/>
+        </StackPanel>
+        <kit:SegmentedToggle x:Name="Themes"/>
+        <StackPanel Grid.Row="1" Orientation="Horizontal">
+            <kit:Glyph Symbol="language" Margin="0,0,7,0"/>
+            <TextBlock Text="{DynamicResource L.language}" Style="{StaticResource Label}"/>
+        </StackPanel>
+        <kit:SegmentedToggle Grid.Row="1" x:Name="Languages"/>
+        <StackPanel Grid.Row="2" Orientation="Horizontal">
+            <kit:Glyph Symbol="pet" Margin="0,0,7,0"/>
+            <TextBlock Text="{DynamicResource L.character}" Style="{StaticResource Label}"/>
+        </StackPanel>
+        <UniformGrid Grid.Row="3" x:Name="PetPicker" Columns="3" Rows="2" Margin="-2,0,-2,0"/>
+        <Border Grid.Row="4" VerticalAlignment="Bottom" Height="1" Background="{DynamicResource Line}"/>
+        <StackPanel Grid.Row="5" Orientation="Horizontal">
+            <kit:Glyph Symbol="update" Margin="0,0,7,0" Foreground="{DynamicResource Indigo}"/>
+            <TextBlock Text="{DynamicResource L.updates}" Style="{StaticResource Label}"/>
+            <TextBlock x:Name="VersionLabel" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="7,0"/>
+        </StackPanel>
+        <Button Grid.Row="5" x:Name="Auto" HorizontalAlignment="Right" Padding="4,5,0,5">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{DynamicResource L.auto}" VerticalAlignment="Center" Style="{StaticResource Caption}"/>
+                <Border x:Name="Track" CornerRadius="{DynamicResource RadiusCard}" Width="32" Height="18" Margin="8,0,0,0">
+                    <Ellipse x:Name="Thumb" Width="12" Height="12" Margin="3"/>
+                </Border>
+            </StackPanel>
+        </Button>
+        <kit:UpdateBanner x:Name="Banner" Grid.Row="6"/>
+    </Grid>
+</UserControl>

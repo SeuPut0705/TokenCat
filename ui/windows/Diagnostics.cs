@@ -26,20 +26,22 @@ internal static class Diagnostics
         if (status != 0) return 1;
 
         var resources = new ResourceDictionary();
-        foreach (var theme in Enum.GetValues<Theme>()) Palette.Set(theme, resources);
+        foreach (var theme in Enum.GetValues<Theme>()) TokenPetTheme.Set(theme, resources);
         foreach (bool english in new[] { false, true })
         {
-            Text.Set(english, resources);
-            foreach (var pet in Enum.GetValues<Pet>()) _ = Text.Get(pet.ToString());
+            TokenPetI18n.Set(english, resources);
+            foreach (var pet in Enum.GetValues<Pet>())
+                if (string.IsNullOrWhiteSpace(PetSpriteKit.Name(pet)) || string.IsNullOrWhiteSpace(PetSpriteKit.Description(pet)))
+                    throw new InvalidDataException(pet.ToString());
         }
         int tested = 0;
         foreach (var pet in Enum.GetValues<Pet>())
         foreach (var mood in Enum.GetValues<Mood>())
-        for (int frame = 0; frame < Sprites.Frames; frame++)
+        for (int frame = 0; frame < PetSpriteKit.Frames; frame++)
         {
-            var bitmap = Sprites.Get(pet, mood, frame);
-            var pixels = new uint[Sprites.Width * Sprites.Height];
-            bitmap.CopyPixels(pixels, Sprites.Width * 4, 0);
+            var bitmap = PetSpriteKit.Get(pet, mood, frame);
+            var pixels = new uint[PetSpriteKit.Width * PetSpriteKit.Height];
+            bitmap.CopyPixels(pixels, PetSpriteKit.Width * 4, 0);
             if (!bitmap.IsFrozen || pixels.Count(pixel => pixel != 0) < 140)
                 throw new InvalidDataException($"{pet} {mood} {frame}");
             tested++;
@@ -49,7 +51,15 @@ internal static class Diagnostics
             sample.AggregateMeasuredTps != 84 || Wire.Rate(null) != "—" || Wire.Rate(0) != "0/s" ||
             sample.Update?.UpdateAvailable != true || !new Preferences().ShowWidget)
             throw new InvalidDataException("Snapshot or preferences");
-        Console.WriteLine($"PASS TokenPet {Native.Version} | 3 themes | KO/EN | 6 pets | {tested} frames | snapshot/metrics formatting");
+        var low = Pace.For(Mood.Working, null, 1);
+        var medium = Pace.For(Mood.Working, 40, 1);
+        var turbo = Pace.For(Mood.Working, 100, 1);
+        if (low.Streaks != 0 || medium.Streaks == 0 || medium.Pose != Mood.Working ||
+            turbo.Pose != Mood.Hyper || Pace.For(Mood.Working, null, 3).Pose != Mood.Hyper ||
+            low.Fps >= medium.Fps || medium.Fps >= turbo.Fps || low.Travel >= medium.Travel ||
+            medium.Travel >= turbo.Travel || low.Count >= medium.Count || medium.Count >= turbo.Count)
+            throw new InvalidDataException("Pet speed bands");
+        Console.WriteLine($"PASS TokenPet {Native.Version} | 3 themes | KO/EN | 6 pets | {tested} frames | metrics and pet speed bands");
         return 0;
     }
 
@@ -58,25 +68,60 @@ internal static class Diagnostics
         Directory.CreateDirectory(output);
         var snapshot = Wire.Read<Snapshot>(Fixture);
         var preferences = new Preferences(Theme.Dark, Pet.Cheese);
-        var image = Sprites.Get(preferences.Pet, snapshot.CatMood, 0);
-        var widget = new WidgetWindow();
+        var widget = new WidgetWindow { Pet = preferences.Pet };
+        widget.Pill.Stage.PreviewTime = 0;
         widget.Render(snapshot, new Metrics(8, 43, 72));
-        widget.Frame(image);
+        widget.Pill.Stage.PreviewTime = .16;
         var flyout = new FlyoutWindow();
         flyout.Configure(preferences, true, Native.Version);
-        flyout.Frame(image);
+        flyout.Header.Stage.PreviewTime = 0;
         flyout.Render(snapshot);
+        flyout.Header.Stage.PreviewTime = .16;
 
         Save(widget, "widget-dark.png");
         Save(flyout, "flyout-dark.png");
         flyout.Page(true);
         Save(flyout, "settings-dark.png");
+        SaveMotion();
+
+        void SaveMotion()
+        {
+            var strip = new StackPanel { Orientation = Orientation.Horizontal, Background = TokenPetTheme.Brush("Surface") };
+            foreach (var (mood, rate, working, taps) in new (Mood, double?, int, int)[]
+            {
+                (Mood.Sleeping, null, 0, 0), (Mood.Working, null, 1, 0),
+                (Mood.Working, 62, 2, 0), (Mood.Hyper, 135, 3, 0),
+                (Mood.Sleeping, null, 0, 2)
+            })
+            {
+                var stage = new PetStageCard { Width = 98, Height = 64, PreviewTime = 0 };
+                stage.Show(preferences.Pet, snapshot with { CatMood = mood, AggregateMeasuredTps = rate, WorkingSessionCount = working });
+                for (int i = 0; i < taps; i++)
+                {
+                    stage.PreviewTime = .17 * i;
+                    stage.React();
+                }
+                stage.PreviewTime = .35;
+                var tile = new StackPanel();
+                tile.Children.Add(stage);
+                tile.Children.Add(new TextBlock
+                {
+                    Text = taps > 0 ? TokenPetI18n.Get("happy") :
+                        working == 0 ? TokenPetI18n.Get("sleeping") : Wire.Rate(rate),
+                    Foreground = TokenPetTheme.Brush("Secondary"),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+                strip.Children.Add(tile);
+            }
+            Encode(strip, new Size(490, 91), "motion-dark.png");
+        }
 
         // Use the same XAML tree, without ever showing a Window or starting collectors.
-        void Save(Window window, string file)
+        void Save(Window window, string file) =>
+            Encode((FrameworkElement)window.Content, new Size(window.Width, window.Height), file);
+
+        void Encode(FrameworkElement root, Size size, string file)
         {
-            var root = (FrameworkElement)window.Content;
-            var size = new Size(window.Width, window.Height);
             root.Measure(size);
             root.Arrange(new Rect(size));
             root.UpdateLayout();

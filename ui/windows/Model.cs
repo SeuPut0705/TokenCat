@@ -24,10 +24,10 @@ internal static class Wire
         _ => n.ToString("#,0.#", CultureInfo.InvariantCulture)
     };
 
-    public static string Rate(double? tps) => tps is double rate ? Short(rate) + "/s" : "—";
+    public static string Rate(double? tps) => tps is double rate ? TokenPetI18n.Format("rate", Short(rate)) : TokenPetI18n.Get("missing");
 }
 
-internal enum Mood { Sleeping, Idle, Working, Hyper, Waiting, Alert }
+internal enum Mood { Sleeping, Idle, Working, Hyper, Waiting, Alert, Happy }
 internal enum Pet { Snow, Cheese, Tuxedo, Calico, Shiba, Fox }
 internal enum Theme { System, Light, Dark }
 
@@ -39,10 +39,8 @@ internal record Session(JsonElement Provider, string State, string Label, string
     public string Key => Provider.ValueKind == JsonValueKind.String ? Provider.GetString()! : "custom";
     public string Name => Key switch
     {
-        "claude_code" => "Claude Code", "codex" => "Codex", "antigravity" => "Antigravity",
-        "momo" => "Momo", "lm_studio" => "LM Studio", "open_code" => "OpenCode",
-        "generic_llm" => Text.Get("Unknown"), "custom" => Provider.GetProperty("custom").GetString()!,
-        "omp" => "omp", _ => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(Key.Replace('_', ' '))
+        "generic_llm" => TokenPetI18n.Get("unknown"), "custom" => Provider.GetProperty("custom").GetString()!,
+        _ => TokenPetI18n.Provider(Key)
     };
     public string Rate => Wire.Rate(Speed is { Measured: true } ? Speed.OutputTps : null);
 }

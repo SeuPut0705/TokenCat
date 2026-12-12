@@ -1,0 +1,15 @@
+<UserControl x:Class="TokenPet.UIKit.MetricTile"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:kit="clr-namespace:TokenPet.UIKit">
+    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" x:Name="Layout">
+        <StackPanel Orientation="Horizontal" x:Name="Heading" VerticalAlignment="Center">
+            <kit:Glyph x:Name="Icon" Margin="0,0,3,0" Width="13" Height="13"/>
+            <TextBlock x:Name="Label" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+        </StackPanel>
+        <Viewbox StretchDirection="DownOnly" x:Name="Scale" Height="29" HorizontalAlignment="Left">
+            <TextBlock x:Name="Number" FontWeight="SemiBold" FontSize="{DynamicResource TypeHero}"/>
+        </Viewbox>
+        <TextBlock x:Name="Hint" FontSize="{DynamicResource TypeTiny}" Foreground="{DynamicResource Secondary}"/>
+    </StackPanel>
+</UserControl>

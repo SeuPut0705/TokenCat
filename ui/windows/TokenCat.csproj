@@ -21,6 +21,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\kit\*.json" LogicalName="kit.%(Filename)%(Extension)" />
     <EmbeddedResource Condition="'$(PublishSingleFile)' == 'true'" Include="$(NativeDll)" LogicalName="tokencat_ffi.dll" />
     <Content Condition="'$(PublishSingleFile)' != 'true'" Include="$(NativeDll)" Link="tokencat_ffi.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

@@ -1,0 +1,15 @@
+<UserControl x:Class="TokenPet.UIKit.UpdateBanner"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:kit="clr-namespace:TokenPet.UIKit">
+    <Border x:Name="Frame" Style="{StaticResource Panel}" Padding="10,6,6,6">
+        <DockPanel>
+            <kit:Glyph Symbol="update" Foreground="{DynamicResource Indigo}" Margin="0,0,6,0"/>
+            <Button DockPanel.Dock="Right" x:Name="Install" VerticalAlignment="Center" Style="{StaticResource Install}" Click="Apply"/>
+            <Button DockPanel.Dock="Right" x:Name="Check" Padding="6,4" Content="{DynamicResource L.check}"
+                    Foreground="{DynamicResource Indigo}" VerticalAlignment="Center" Click="CheckNow"/>
+            <TextBlock x:Name="Status" VerticalAlignment="Center" Foreground="{DynamicResource Indigo}"
+                       FontSize="{DynamicResource TypeCaption}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+    </Border>
+</UserControl>

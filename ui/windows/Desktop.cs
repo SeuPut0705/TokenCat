@@ -15,7 +15,6 @@ internal sealed class Desktop : IDisposable
     readonly Forms.NotifyIcon tray = new();
     readonly Forms.ContextMenuStrip menu = new();
     readonly Forms.ToolStripMenuItem open = new(), visibility = new(), exit = new();
-    readonly DispatcherTimer animation = new(DispatcherPriority.Background);
     readonly DispatcherTimer sample = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
     readonly WidgetWindow widget = new();
     readonly FlyoutWindow flyout = new();
@@ -24,7 +23,6 @@ internal sealed class Desktop : IDisposable
     Snapshot snapshot;
     bool automatic, restarting, closing;
     Task? operation;
-    int frame;
     Drawing.Point? lastTray;
     Drawing.Icon? icon;
 
@@ -35,7 +33,7 @@ internal sealed class Desktop : IDisposable
         snapshot = core.Snapshot;
         var config = core.Config;
         automatic = config["auto_check_updates"]!.GetValue<bool>();
-        Text.Set(config["language"]!.GetValue<string>() == "en", app.Resources);
+        TokenPetI18n.Set(config["language"]!.GetValue<string>() == "en", app.Resources);
 
         menu.Items.AddRange([open, visibility, new Forms.ToolStripSeparator(), exit]);
         open.Click += (_, _) => ToggleFlyout(lastTray);
@@ -64,7 +62,6 @@ internal sealed class Desktop : IDisposable
         flyout.LanguageChanged += ChangeLanguage;
         flyout.AutoChanged += ChangeAutomatic;
         flyout.UpdateRequested += Update;
-        animation.Tick += (_, _) => { frame = (frame + 1) % Sprites.Frames; Animate(); };
         sample.Tick += (_, _) => { if (!restarting) widget.Render(snapshot, core.Metrics); };
         SystemEvents.UserPreferenceChanged += UserPreferenceChanged;
         SystemEvents.DisplaySettingsChanged += DisplaysChanged;
@@ -102,12 +99,11 @@ internal sealed class Desktop : IDisposable
             widget.Hide();
             sample.Stop();
         }
-        Animate();
     }
 
     void ToggleFlyout(Drawing.Point? trayPoint)
     {
-        if (flyout.IsVisible) { flyout.Hide(); Animate(); return; }
+        if (flyout.IsVisible) { flyout.Hide(); return; }
         // Clicking the tray or widget can deactivate the flyout before MouseUp.
         if (flyout.DismissedAt != 0 && Environment.TickCount64 - flyout.DismissedAt < 220) return;
         flyout.Page(false);
@@ -115,45 +111,28 @@ internal sealed class Desktop : IDisposable
         Placement.Move(flyout, tray: trayPoint ?? new Drawing.Point(area.Right - 1, area.Bottom - 1));
         flyout.Show();
         flyout.Activate();
-        Animate();
-    }
-
-    void Animate()
-    {
-        if (!widget.IsVisible && !flyout.IsVisible) { animation.Stop(); return; }
-        var interval = TimeSpan.FromMilliseconds(snapshot.CatMood switch
-        {
-            Mood.Hyper => 75, Mood.Working => 110, Mood.Alert => 165,
-            Mood.Waiting => 230, Mood.Idle => 310, _ => 460
-        });
-        if (animation.Interval != interval) animation.Interval = interval;
-        var image = Sprites.Get(preferences.Pet, snapshot.CatMood, frame);
-        if (widget.IsVisible) widget.Frame(image);
-        if (flyout.IsVisible) flyout.Frame(image);
-        animation.Start();
     }
 
     void Receive(Snapshot value)
     {
         if (closing || restarting) return;
-        if (snapshot.CatMood != value.CatMood) frame = 0;
         snapshot = value;
         widget.Render(value, core.Metrics);
         flyout.Render(value);
-        Animate();
     }
 
     void Configure()
     {
-        Palette.Set(preferences.Theme, app.Resources);
-        open.Text = Text.Get("Open");
-        visibility.Text = Text.Get("ShowWidget");
+        TokenPetTheme.Set(preferences.Theme, app.Resources);
+        open.Text = TokenPetI18n.Get("open");
+        visibility.Text = TokenPetI18n.Get("showWidget");
         visibility.Checked = preferences.ShowWidget;
-        exit.Text = Text.Get("Exit");
-        tray.Text = Text.English ? "TokenPet" : "TokenPet · 토큰펫";
+        exit.Text = TokenPetI18n.Get("exit");
+        tray.Text = TokenPetI18n.Get("tray");
         var oldIcon = icon;
         tray.Icon = icon = TrayIcon(preferences.Pet);
         oldIcon?.Dispose();
+        widget.Pet = preferences.Pet;
         flyout.Configure(preferences, automatic, Native.Version);
         Receive(snapshot);
     }
@@ -173,11 +152,11 @@ internal sealed class Desktop : IDisposable
 
     void ChangeLanguage(bool english)
     {
-        if (restarting || english == Text.English) return;
+        if (restarting || english == TokenPetI18n.English) return;
         try
         {
             core.Save("language", english ? "en" : "ko");
-            Text.Set(english, app.Resources);
+            TokenPetI18n.Set(english, app.Resources);
             Configure();
         }
         catch (Exception e) { ShowError(e); }
@@ -218,7 +197,7 @@ internal sealed class Desktop : IDisposable
     async void Update(bool apply)
     {
         if (operation != null) return;
-        flyout.Operation(snapshot.Update, true, apply ? "Applying" : "Checking");
+        flyout.Operation(snapshot.Update, true, apply ? "applying" : "checking");
         try
         {
             if (apply)
@@ -238,14 +217,14 @@ internal sealed class Desktop : IDisposable
         }
         catch (Exception e)
         {
-            flyout.Operation(snapshot.Update, false, "Failed");
-            tray.ShowBalloonTip(5000, Text.Get("Failed"), e.Message, Forms.ToolTipIcon.Error);
+            flyout.Operation(snapshot.Update, false, "failed");
+            tray.ShowBalloonTip(5000, TokenPetI18n.Get("failed"), e.Message, Forms.ToolTipIcon.Error);
         }
         finally { operation = null; }
     }
 
     void ShowError(Exception e) =>
-        MessageBox.Show(Text.Get("SaveFailed") + "\n" + e.Message, "TokenPet", MessageBoxButton.OK, MessageBoxImage.Error);
+        MessageBox.Show(TokenPetI18n.Get("saveFailed") + "\n" + e.Message, TokenPetI18n.Get("brand"), MessageBoxButton.OK, MessageBoxImage.Error);
 
     void UserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) =>
         app.Dispatcher.InvokeAsync(() => { if (!closing && preferences.Theme == Theme.System) Configure(); });
@@ -257,7 +236,7 @@ internal sealed class Desktop : IDisposable
 
     static Drawing.Icon TrayIcon(Pet pet)
     {
-        var image = Sprites.Get(pet, Mood.Idle, 0);
+        var image = PetSpriteKit.Get(pet, Mood.Idle, 0);
         var head = new CroppedBitmap(image, new Int32Rect(13, 2, 16, 16));
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(head));
@@ -275,7 +254,6 @@ internal sealed class Desktop : IDisposable
         closing = true;
         SystemEvents.UserPreferenceChanged -= UserPreferenceChanged;
         SystemEvents.DisplaySettingsChanged -= DisplaysChanged;
-        animation.Stop();
         sample.Stop();
         tray.Dispose();
         menu.Dispose();

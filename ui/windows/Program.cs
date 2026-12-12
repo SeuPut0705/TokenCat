@@ -16,12 +16,13 @@ internal static class Program
             using var mutex = new Mutex(true, @"Local\TokenCat.Windows", out bool first);
             if (!first && !previews) return 0;
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            Palette.Set(Theme.Dark, app.Resources);
-            Text.Set(false, app.Resources);
+            TokenPetTheme.Set(Theme.Dark, app.Resources);
+            TokenPetI18n.Set(false, app.Resources);
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
             {
-                Source = new Uri("/TokenCat;component/Controls.xaml", UriKind.Relative)
+                Source = new Uri("/TokenCat;component/UIKit/Controls.xaml", UriKind.Relative)
             });
+            Motion.EnableHover();
             if (previews)
             {
                 var index = Array.IndexOf(args, "--render-previews");
