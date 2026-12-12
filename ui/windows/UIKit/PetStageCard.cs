@@ -42,7 +42,8 @@ public sealed class PetStageCard : FrameworkElement
     double lastDraw, lastStroke, distance, phaseStart, phase, stride;
     Point? pointer;
     internal double? PreviewTime { get; set; }
-    double Now => PreviewTime ?? clock.Elapsed.TotalSeconds;
+    internal double Now => PreviewTime ?? clock.Elapsed.TotalSeconds;
+    internal event Action? FrameChanged;
 
     public PetStageCard()
     {
@@ -91,6 +92,7 @@ public sealed class PetStageCard : FrameworkElement
     {
         Stop();
         InvalidateVisual();
+        FrameChanged?.Invoke();
         if (!IsVisible || !IsLoaded) return;
         if (!SystemParameters.ClientAreaAnimation)
         {
@@ -115,6 +117,7 @@ public sealed class PetStageCard : FrameworkElement
         lastDraw = Now;
         if (taps.RemoveAll(t => lastDraw - t >= .85) > 0 && taps.Count == 0) Schedule();
         InvalidateVisual();
+        FrameChanged?.Invoke();
     }
 
     internal void React()

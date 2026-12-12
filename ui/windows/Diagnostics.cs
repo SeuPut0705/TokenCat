@@ -26,7 +26,13 @@ internal static class Diagnostics
         if (status != 0) return 1;
 
         var resources = new ResourceDictionary();
-        foreach (var theme in Enum.GetValues<Theme>()) TokenPetTheme.Set(theme, resources);
+        foreach (var theme in Enum.GetValues<Theme>())
+        {
+            TokenPetTheme.Set(theme, resources);
+            foreach (string key in new[] { "SpeedEmerald", "SpeedCyan", "TokenGold", "TokenAmber",
+                                          "CpuOrange", "CpuCoral", "RamViolet", "RamIndigo" })
+                _ = TokenPetTheme.Brush(key);
+        }
         foreach (bool english in new[] { false, true })
         {
             TokenPetI18n.Set(english, resources);
@@ -59,7 +65,22 @@ internal static class Diagnostics
             low.Fps >= medium.Fps || medium.Fps >= turbo.Fps || low.Travel >= medium.Travel ||
             medium.Travel >= turbo.Travel || low.Count >= medium.Count || medium.Count >= turbo.Count)
             throw new InvalidDataException("Pet speed bands");
-        Console.WriteLine($"PASS TokenPet {Native.Version} | 3 themes | KO/EN | 6 pets | {tested} frames | metrics and pet speed bands");
+        double gentle = ParticleLayer.Activity(Mood.Working, null, true);
+        double normal = ParticleLayer.Activity(Mood.Working, 84, true);
+        var rows = sample.Sessions.Select(SessionRow.From).ToArray();
+        if (ParticleLayer.Activity(Mood.Idle, 84, true) != 0 || ParticleLayer.Activity(Mood.Sleeping, 84, true) != 0 ||
+            ParticleLayer.Activity(Mood.Hyper, 160, false) != 0 || gentle <= 0 || gentle >= normal ||
+            normal >= ParticleLayer.Activity(Mood.Hyper, 160, true) ||
+            rows[0].SparkIntensity != ParticleLayer.Intensity(48) || rows[1].SparkIntensity != ParticleLayer.Intensity(36) ||
+            rows.Skip(2).Any(row => row.SparkIntensity != null) ||
+            SessionRow.From(sample.Sessions[0] with { Speed = new Speed(false, 48) }).SparkIntensity != gentle)
+            throw new InvalidDataException("Particle sources");
+        if (ParticleLayer.Volume(0) != 0 || ParticleLayer.Volume(100_000) >= ParticleLayer.Volume(1_000_000) ||
+            ParticleLayer.Volume(1_000_000) >= ParticleLayer.Volume(10_000_000) || ParticleLayer.Volume(ulong.MaxValue) != 1 ||
+            ParticleLayer.Load(-1) != 0 || ParticleLayer.Load(20) >= ParticleLayer.Load(60) ||
+            ParticleLayer.Load(60) >= ParticleLayer.Load(85) || ParticleLayer.Load(101) != 1)
+            throw new InvalidDataException("Metric particle intensity");
+        Console.WriteLine($"PASS TokenPet {Native.Version} | 3 themes | KO/EN | 6 pets | {tested} frames | speed, tokens, CPU, RAM and session particles");
         return 0;
     }
 
@@ -70,7 +91,7 @@ internal static class Diagnostics
         var preferences = new Preferences(Theme.Dark, Pet.Cheese);
         var widget = new WidgetWindow { Pet = preferences.Pet };
         widget.Pill.Stage.PreviewTime = 0;
-        widget.Render(snapshot, new Metrics(8, 43, 72));
+        widget.Render(snapshot, new Metrics(86, 78, 72));
         widget.Pill.Stage.PreviewTime = .16;
         var flyout = new FlyoutWindow();
         flyout.Configure(preferences, true, Native.Version);
@@ -78,8 +99,8 @@ internal static class Diagnostics
         flyout.Render(snapshot);
         flyout.Header.Stage.PreviewTime = .16;
 
-        Save(widget, "widget-dark.png");
-        Save(flyout, "flyout-dark.png");
+        Save(widget, "widget-dark.png", widget.Pill.Particles);
+        Save(flyout, "flyout-dark.png", flyout.Particles);
         flyout.Page(true);
         Save(flyout, "settings-dark.png");
         SaveMotion();
@@ -117,14 +138,20 @@ internal static class Diagnostics
         }
 
         // Use the same XAML tree, without ever showing a Window or starting collectors.
-        void Save(Window window, string file) =>
-            Encode((FrameworkElement)window.Content, new Size(window.Width, window.Height), file);
+        void Save(Window window, string file, ParticleLayer? particles = null) =>
+            Encode((FrameworkElement)window.Content, new Size(window.Width, window.Height), file, particles);
 
-        void Encode(FrameworkElement root, Size size, string file)
+        void Encode(FrameworkElement root, Size size, string file, ParticleLayer? particles = null)
         {
             root.Measure(size);
             root.Arrange(new Rect(size));
             root.UpdateLayout();
+            // Capture the final positions after data templates and text bindings settle.
+            if (particles != null)
+            {
+                particles.InvalidateVisual();
+                root.UpdateLayout();
+            }
             var target = new RenderTargetBitmap((int)size.Width * 2, (int)size.Height * 2, 192, 192, PixelFormats.Pbgra32);
             target.Render(root);
             var encoder = new PngBitmapEncoder();

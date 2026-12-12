@@ -52,7 +52,7 @@
                 <TextBlock x:Name="Count" Style="{StaticResource Caption}"/>
             </Border>
         </StackPanel>
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="Viewport" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <ItemsControl x:Name="Sessions">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
