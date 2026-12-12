@@ -4199,6 +4199,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokencat-ffi"
+version = "2.0.2"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "tokencat-core",
+ "tokencat-daemon",
+ "tokencat-updater",
+ "tokio",
+ "zip",
+]
+
+[[package]]
 name = "tokencat-ingest"
 version = "2.0.2"
 dependencies = [
