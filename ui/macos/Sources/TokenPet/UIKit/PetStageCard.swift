@@ -68,38 +68,21 @@ struct PetStageCard: View {
     let language: Language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var clock = StageClock(origin: Date())
+    @State private var reaction = PetReaction()
 
     var body: some View {
         let tokens = DesignTokens.shared
         let accent = tokens.stageColor(activity.level)
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: tokens.sm) {
-                Label(pet.title(language), systemImage: activity.symbol)
+                Label(pet.title(language), systemImage: reaction.active ? "heart.fill" : activity.symbol)
                     .font(tokens.title).foregroundStyle(tokens.text)
-                Text(language.activity(activity)).font(tokens.caption)
+                Text(reaction.active ? language[.happy] : language.activity(activity)).font(tokens.caption)
                     .foregroundStyle(tokens.secondary).lineLimit(1).minimumScaleFactor(0.78)
             }
             .padding(.leading, tokens.lg)
             Spacer(minLength: 0)
-            TimelineView(.animation(minimumInterval: activity.level == .rest ? 1.0 / 12 : 1.0 / 60,
-                                    paused: reduceMotion)) { time in
-                let position = clock.position(at: time.date, activity: activity)
-                let frame = reduceMotion ? 0 : Int(position.frames)
-                ZStack(alignment: .trailing) {
-                    Canvas { context, size in
-                        drawEffects(in: &context, size: size, phase: position.distance, tokens: tokens)
-                    }
-                    Image(nsImage: PetSprites.image(pet, activity.motion, frame: frame))
-                        .resizable().interpolation(.none)
-                        .frame(width: 96, height: 66)
-                        .padding(.trailing, 16)
-                }
-            }
-            .frame(width: 174, height: 70)
-            .onChange(of: activity) { [activity] _ in
-                clock = clock.position(at: Date(), activity: activity)
-            }
-            .accessibilityHidden(true)
+            stage
         }
         .background(LinearGradient(colors: [tokens.surface, accent.opacity(0.16)],
                                    startPoint: .leading, endPoint: .trailing))
@@ -107,15 +90,64 @@ struct PetStageCard: View {
         .overlay(RoundedRectangle(cornerRadius: tokens.radius).strokeBorder(tokens.border))
     }
 
+    private var stage: some View {
+        let slow = activity.level == .rest && !reaction.active
+        let action = language.format(.petAction, pet.title(language))
+        return TimelineView(.animation(minimumInterval: slow ? 1.0 / 12 : 1.0 / 60,
+                                       paused: reduceMotion)) { tick in
+            let position = clock.position(at: tick.date, activity: activity)
+            let motion = reaction.active ? Motion.happy : activity.motion
+            let frame = reaction.active ? reaction.frame(at: tick.date) : Int(position.frames)
+            ZStack(alignment: .trailing) {
+                Canvas { context, size in
+                    drawEffects(in: &context, size: size, phase: position.distance, tokens: DesignTokens.shared)
+                }
+                Button {
+                    reaction.tap(at: Date())
+                } label: {
+                    Image(nsImage: PetSprites.image(pet, motion, frame: reduceMotion ? 0 : frame))
+                        .resizable().interpolation(.none)
+                        .frame(width: 96, height: 66)
+                        .offset(y: 4 - (reduceMotion ? 0 : reaction.lift(at: tick.date)))
+                        .frame(width: 96, height: 78)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(action)
+                .help(action)
+                .padding(.trailing, 16)
+                if reaction.active {
+                    Canvas { context, size in
+                        reaction.draw(in: &context, size: size, at: tick.date, reduced: reduceMotion)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+        }
+        .frame(width: 174, height: 78)
+        .onChange(of: activity) { [activity] _ in
+            clock = clock.position(at: Date(), activity: activity)
+        }
+        .task(id: reaction.taps.last) {
+            guard reaction.active else { return }
+            // SwiftUI cancels the old expiry on a repeat click or when the stage disappears.
+            do { try await Task.sleep(for: .seconds(PetReaction.duration)) } catch { return }
+            guard !Task.isCancelled else { return }
+            reaction = PetReaction()
+        }
+    }
+
     // Stable seeds keep the same particles in flight between snapshots.
     private func drawEffects(in context: inout GraphicsContext, size: CGSize,
                              phase: Double, tokens: DesignTokens) {
-        let x = Double(size.width) - 61
-        let floorY = Double(size.height) - 8
+        let x = Double(size.width) - 64
+        let floorY = Double(size.height) - 7
         context.fill(Path(ellipseIn: CGRect(x: x - 34, y: floorY, width: 68, height: 5)),
                      with: .color(tokens.text.opacity(0.12)))
         guard !reduceMotion else { return }
         if activity.motion == .sleep {
+            guard !reaction.active else { return }
             for index in 0..<activity.particles {
                 let star = CGPoint(x: Double((index * 47 + 11) % 166), y: Double((index * 17 + 5) % 32 + 4))
                 let alpha = 0.45 + 0.3 * sin(phase * 8 + Double(index))

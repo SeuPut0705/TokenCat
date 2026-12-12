@@ -2,6 +2,41 @@ import XCTest
 @testable import TokenPet
 
 final class StageTests: XCTestCase {
+    func testPetHopAndLanding() {
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        var reaction = PetReaction()
+        XCTAssertFalse(reaction.active)
+        reaction.tap(at: start)
+        XCTAssertTrue(reaction.active)
+        XCTAssertEqual(reaction.lift(at: start), 0)
+        XCTAssertEqual(reaction.lift(at: start.addingTimeInterval(0.16)), 10)
+        XCTAssertEqual(reaction.lift(at: start.addingTimeInterval(0.32)), 0)
+        XCTAssertEqual(reaction.lift(at: start.addingTimeInterval(0.40)), 3)
+        XCTAssertEqual(reaction.lift(at: start.addingTimeInterval(0.49)), 0)
+        XCTAssertEqual(reaction.frame(at: start.addingTimeInterval(0.79)), 7)
+    }
+
+    func testRepeatClicksOverlapAndExpire() {
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        var reaction = PetReaction()
+        reaction.tap(at: start)
+        let second = start.addingTimeInterval(0.12)
+        let previousHeight = reaction.lift(at: second)
+        reaction.tap(at: second)
+        XCTAssertEqual(reaction.taps, [start, second])
+        XCTAssertEqual(reaction.lift(at: second), previousHeight)
+        XCTAssertEqual(reaction.frame(at: second), 0)
+        for n in 1...15 {
+            let date = second.addingTimeInterval(Double(n) * 0.02)
+            reaction.tap(at: date)
+            XCTAssertLessThanOrEqual(reaction.lift(at: date), 10)
+        }
+        XCTAssertEqual(reaction.taps.count, 8)
+        let next = second.addingTimeInterval(1.5)
+        reaction.tap(at: next)
+        XCTAssertEqual(reaction.taps, [next])
+    }
+
     func testPhaseIsContinuousWhenSpeedChanges() {
         let work = StageActivity(mood: "working", measured: 10, working: 1)
         let turbo = StageActivity(mood: "working", measured: 110, working: 1)
