@@ -26,7 +26,13 @@ internal static class Diagnostics
         if (status != 0) return 1;
 
         var resources = new ResourceDictionary();
-        foreach (var theme in Enum.GetValues<Theme>()) TokenPetTheme.Set(theme, resources);
+        foreach (var theme in Enum.GetValues<Theme>())
+        {
+            TokenPetTheme.Set(theme, resources);
+            foreach (string key in new[] { "SpeedEmerald", "SpeedCyan", "TokenGold", "TokenAmber",
+                                          "CpuOrange", "CpuCoral", "RamViolet", "RamIndigo" })
+                _ = TokenPetTheme.Brush(key);
+        }
         foreach (bool english in new[] { false, true })
         {
             TokenPetI18n.Set(english, resources);
@@ -69,7 +75,12 @@ internal static class Diagnostics
             rows.Skip(2).Any(row => row.SparkIntensity != null) ||
             SessionRow.From(sample.Sessions[0] with { Speed = new Speed(false, 48) }).SparkIntensity != gentle)
             throw new InvalidDataException("Particle sources");
-        Console.WriteLine($"PASS TokenPet {Native.Version} | 3 themes | KO/EN | 6 pets | {tested} frames | metrics, pet speed bands and particle sources");
+        if (ParticleLayer.Volume(0) != 0 || ParticleLayer.Volume(100_000) >= ParticleLayer.Volume(1_000_000) ||
+            ParticleLayer.Volume(1_000_000) >= ParticleLayer.Volume(10_000_000) || ParticleLayer.Volume(ulong.MaxValue) != 1 ||
+            ParticleLayer.Load(-1) != 0 || ParticleLayer.Load(20) >= ParticleLayer.Load(60) ||
+            ParticleLayer.Load(60) >= ParticleLayer.Load(85) || ParticleLayer.Load(101) != 1)
+            throw new InvalidDataException("Metric particle intensity");
+        Console.WriteLine($"PASS TokenPet {Native.Version} | 3 themes | KO/EN | 6 pets | {tested} frames | speed, tokens, CPU, RAM and session particles");
         return 0;
     }
 
@@ -80,7 +91,7 @@ internal static class Diagnostics
         var preferences = new Preferences(Theme.Dark, Pet.Cheese);
         var widget = new WidgetWindow { Pet = preferences.Pet };
         widget.Pill.Stage.PreviewTime = 0;
-        widget.Render(snapshot, new Metrics(8, 43, 72));
+        widget.Render(snapshot, new Metrics(86, 78, 72));
         widget.Pill.Stage.PreviewTime = .16;
         var flyout = new FlyoutWindow();
         flyout.Configure(preferences, true, Native.Version);

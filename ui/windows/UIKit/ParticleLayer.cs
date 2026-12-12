@@ -9,20 +9,21 @@ public sealed class ParticleLayer : FrameworkElement
     PetStageCard stage = null!;
     MetricTile speed = null!;
     DashboardView? dashboard;
-    MetricTile? ai;
+    PillContainer? widget;
     Mood mood;
     double? rate;
     double intensity, phase, start;
+    double volume, cpu, ram, heatPhase, heatStart;
 
-    internal void Attach(PetStageCard pet, MetricTile tile, DashboardView? view = null, MetricTile? ai = null)
+    internal void Attach(PetStageCard pet, MetricTile tile, DashboardView? view = null, PillContainer? widget = null)
     {
         stage = pet;
         speed = tile;
         dashboard = view;
-        this.ai = ai;
+        this.widget = widget;
         stage.FrameChanged += () =>
         {
-            if (IsVisible && mood is (Mood.Working or Mood.Hyper)) InvalidateVisual();
+            if (IsVisible && (volume + cpu + ram > 0 || mood is Mood.Working or Mood.Hyper)) InvalidateVisual();
         };
         IsVisibleChanged += (_, _) => InvalidateVisual();
     }
@@ -35,10 +36,24 @@ public sealed class ParticleLayer : FrameworkElement
 
     double Phase(double now) => phase + (now - start) * (.24 + .62 * intensity);
 
-    internal void Update(Snapshot snapshot)
+    internal static double Volume(ulong tokens) => Math.Min(1, Math.Log10(1 + tokens / 10000d) / 3);
+    internal static double Load(int percent) => Math.Clamp(percent / 100d, 0, 1);
+
+    double HeatPhase(double now) => heatPhase + (now - heatStart) * (.35 + cpu * 1.25);
+
+    internal void Update(Snapshot snapshot, Metrics? metrics = null)
     {
         mood = snapshot.CatMood;
         rate = snapshot.AggregateMeasuredTps;
+        if (dashboard != null) volume = Volume(snapshot.TotalTokensToday);
+        if (metrics != null)
+        {
+            double now = stage.Now;
+            heatPhase = HeatPhase(now);
+            heatStart = now;
+            cpu = Load(metrics.CpuPercent);
+            ram = Load(metrics.RamPercent);
+        }
         SetActivity();
         InvalidateVisual();
     }
@@ -60,11 +75,14 @@ public sealed class ParticleLayer : FrameworkElement
     {
         // A system animation change can redraw the stage before the next snapshot.
         SetActivity();
-        if (intensity == 0 || !speed.IsArrangeValid) return;
-        double time = Phase(stage.Now);
+        if (!SystemParameters.ClientAreaAnimation || !speed.IsArrangeValid) return;
+        double now = stage.Now;
+        double time = Phase(now);
         if (dashboard != null)
         {
             if (dashboard.Visibility != Visibility.Visible) return;
+            if (volume > 0) DrawTokens(dc, dashboard.Today, now);
+            if (intensity == 0) return;
             var value = speed.Scale.TranslatePoint(new Point(0, speed.Scale.ActualHeight / 2), this);
             var tile = speed.TranslatePoint(new Point(), this);
             var pet = stage.TranslatePoint(new Point(stage.ActualWidth * .72, stage.ActualHeight), this);
@@ -77,14 +95,93 @@ public sealed class ParticleLayer : FrameworkElement
             if (space > 6) Burst(dc, time, right, space, 15, intensity);
             DrawSessions(dc, dashboard, time);
         }
-        else if (ai != null)
+        else if (widget != null)
         {
+            if (cpu > 0) DrawLoad(dc, widget.Cpu, HeatPhase(now), cpu, heat: true);
+            if (ram > 0) DrawLoad(dc, widget.Ram, now * .38, ram, heat: false);
+            if (intensity == 0) return;
             var pet = stage.TranslatePoint(new Point(stage.ActualWidth * .35, stage.ActualHeight * .62), this);
             var avg = speed.TranslatePoint(new Point(speed.ActualWidth * .78, 11), this);
-            var count = ai.Scale.TranslatePoint(new Point(-2, ai.Scale.ActualHeight), this);
+            var count = widget.Ai.Scale.TranslatePoint(new Point(-2, widget.Ai.Scale.ActualHeight), this);
             Stream(dc, time, avg, pet, 5, 3 + (int)(intensity * 13));
             Burst(dc, time + .37, count, -35, 17, intensity);
         }
+    }
+
+    // Keep the stars between the heading and the cost, in the gutters beside the value.
+    void DrawTokens(DrawingContext dc, MetricTile tile, double now)
+    {
+        var origin = tile.TranslatePoint(new Point(), this);
+        var number = tile.Scale.TranslatePoint(new Point(), this);
+        int count = 1 + (int)(volume * 12);
+        for (int i = 0; i < count; i++)
+        {
+            bool left = i % 3 == 1;
+            double edge = left ? origin.X : number.X + tile.Scale.ActualWidth;
+            double width = (left ? number.X : origin.X + tile.ActualWidth) - edge;
+            if (width < 10) continue;
+            double p = (now * (.36 + .06 * (i % 3)) + i * .618034) % 1;
+            double x = edge + 5 + (width - 10) * ((i * .414 + .24) % 1) + Math.Sin(p * 5 + i);
+            double y = number.Y + tile.Scale.ActualHeight - 1 - p * (tile.Scale.ActualHeight - 2);
+            double glint = .86 + .14 * Math.Cos(12 * p + i);
+            dc.PushOpacity((.25 + .75 * volume) * Math.Min(1, 1.5 * Math.Sin(p * Math.PI)) * glint);
+            var ink = Brush(i % 2 == 0 ? "TokenGold" : "TokenAmber");
+            x = Math.Round(x);
+            y = Math.Round(y);
+            if (i % 3 == 0) Ring(dc, ink, x, y);
+            else if (i % 3 == 1 || glint > .85) Cross(dc, ink, x, y);
+            else dc.DrawRectangle(ink, null, new Rect(x, y, 2, 2));
+            dc.Pop();
+        }
+    }
+
+    void DrawLoad(DrawingContext dc, MetricTile tile, double time, double load, bool heat)
+    {
+        var origin = tile.TranslatePoint(new Point(), this);
+        var layout = tile.Layout.TranslatePoint(new Point(), this);
+        int count = 1 + (int)(load * 9);
+        for (int i = 0; i < count; i++)
+        {
+            bool left = i % 2 == 0;
+            double edge = left ? origin.X : layout.X + tile.Layout.ActualWidth;
+            double width = (left ? layout.X : origin.X + tile.ActualWidth) - edge;
+            if (width < 5) continue;
+            double p = (time + i * .618034 + (heat ? 0 : .27)) % 1;
+            double sway = Math.Sin(p * (heat ? 10 : 5) + i * 2);
+            double x = Math.Round(edge + width / 2 + sway * Math.Min(2, (width - 5) / 2));
+            double y = Math.Round(origin.Y + tile.ActualHeight - 4 - p * (tile.ActualHeight - 13));
+            dc.PushOpacity((.12 + .79 * load) * Math.Min(1, 1.3 * Math.Sin(p * Math.PI)));
+            if (heat)
+            {
+                var ink = Brush(i % 3 == 0 ? "CpuCoral" : "CpuOrange");
+                if (i % 3 == 1) Cross(dc, ink, x, y);
+                else dc.DrawRectangle(ink, null, new Rect(x, y, 1, 1 + Math.Round(load * 2)));
+            }
+            else
+            {
+                var ink = Brush(i % 3 == 0 ? "RamIndigo" : "RamViolet");
+                if (i % 3 == 0) Ring(dc, ink, x, y);
+                else dc.DrawRectangle(ink, null, new Rect(x, y, 2, 2));
+            }
+            dc.Pop();
+        }
+    }
+
+    static void Ring(DrawingContext dc, Brush ink, double x, double y)
+    {
+        dc.DrawRectangle(ink, null, new Rect(x - 2, y - 1, 1, 2));
+        dc.DrawRectangle(ink, null, new Rect(x + 1, y - 1, 1, 2));
+        dc.DrawRectangle(ink, null, new Rect(x - 1, y - 2, 2, 1));
+        dc.DrawRectangle(ink, null, new Rect(x - 1, y + 1, 2, 1));
+    }
+
+    static void Cross(DrawingContext dc, Brush ink, double x, double y)
+    {
+        dc.PushOpacity(.13);
+        dc.DrawRectangle(ink, null, new Rect(x - 2, y - 2, 5, 5));
+        dc.Pop();
+        dc.DrawRectangle(ink, null, new Rect(x - 1, y, 3, 1));
+        dc.DrawRectangle(ink, null, new Rect(x, y - 1, 1, 3));
     }
 
     void Stream(DrawingContext dc, double time, Point from, Point to, double lane, int count)
@@ -95,8 +192,8 @@ public sealed class ParticleLayer : FrameworkElement
             double spread = (i * .389 + .17) % 1 - .5;
             double x = from.X + (to.X - from.X) * p * (.35 + .65 * p);
             double y = lane + (from.Y - lane) * Math.Pow(1 - p, 5) + (to.Y - lane) * Math.Pow(p, 10);
-            y += spread * (ai == null ? 12 : 5) + Math.Sin(p * 9 + i);
-            double streak = intensity >= .6 && i % 4 == 1 ? Math.Clamp((p - .27) * 5, 0, 1) : 0;
+            y += spread * (widget == null ? 12 : 5) + Math.Sin(p * 9 + i);
+            double streak = intensity >= .6 && i % 3 == 1 ? Math.Clamp((p - .27) * 5, 0, 1) : 0;
             Draw(dc, x, y, i, p, intensity, streak);
         }
     }
@@ -142,7 +239,7 @@ public sealed class ParticleLayer : FrameworkElement
     {
         x = Math.Round(x);
         y = Math.Round(y);
-        var ink = Brush((index % 5) switch { 2 => "Gold", 1 or 4 => "Cyan", _ => "Mint" });
+        var ink = Brush(index % 2 == 0 ? "SpeedEmerald" : "SpeedCyan");
         double alpha = (.2 + power * .8) * Math.Min(1, Math.Min(p * 6, (1 - p) * 3));
         dc.PushOpacity(alpha);
         if (streak > 0)
@@ -151,14 +248,7 @@ public sealed class ParticleLayer : FrameworkElement
             dc.DrawRectangle(ink, null, new Rect(x + 1, y, Math.Round(10 * power * streak), 1));
             dc.Pop();
         }
-        if (index % 3 == 0)
-        {
-            dc.PushOpacity(.13);
-            dc.DrawRectangle(ink, null, new Rect(x - 2, y - 2, 5, 5));
-            dc.Pop();
-            dc.DrawRectangle(ink, null, new Rect(x - 1, y, 3, 1));
-            dc.DrawRectangle(ink, null, new Rect(x, y - 1, 1, 3));
-        }
+        if (index % 3 == 0) Cross(dc, ink, x, y);
         else dc.DrawRectangle(ink, null, new Rect(x, y, 2, 2));
         dc.Pop();
     }

@@ -5,7 +5,7 @@ public partial class PillContainer : UserControl
     public PillContainer()
     {
         InitializeComponent();
-        Particles.Attach(Stage, Avg, ai: Ai);
+        Particles.Attach(Stage, Avg, widget: this);
     }
 
     void ClipContent(object sender, SizeChangedEventArgs e)
@@ -17,7 +17,7 @@ public partial class PillContainer : UserControl
     internal void Render(Pet pet, Snapshot snapshot, Metrics metrics)
     {
         Stage.Show(pet, snapshot);
-        Particles.Update(snapshot);
+        Particles.Update(snapshot, metrics);
         Ai.Set(snapshot.ActiveSessionCount.ToString(), accent: snapshot.WorkingSessionCount > 0 ? "Mint" : null);
         Cpu.Set($"{metrics.CpuPercent}%");
         Ram.Set($"{metrics.RamPercent}%");
