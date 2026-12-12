@@ -4,7 +4,5 @@ dist/
 .DS_Store
 .claude/worktrees/
 
-# Rust v2 workspace
+# Rust workspace
 /target/
-**/src-tauri/target/
-**/src-tauri/gen/schemas/
