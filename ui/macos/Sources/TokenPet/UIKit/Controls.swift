@@ -12,31 +12,38 @@ struct Vibrancy: NSViewRepresentable {
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
-struct PillContainer<Content: View>: View {
+struct SectionCard<Content: View>: View {
     @ViewBuilder var content: () -> Content
+    private let kit = DesignTokens.shared
 
     var body: some View {
         content()
-            .padding(12)
-            .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08)))
+            .padding(kit.md)
+            .background(kit.surface, in: RoundedRectangle(cornerRadius: kit.radius))
+            .overlay(RoundedRectangle(cornerRadius: kit.radius).strokeBorder(kit.border))
     }
 }
 
-struct SegmentedToggle<Value: Hashable>: View {
+struct SegmentedPill<Value: Hashable>: View {
     let label: String
     @Binding var selection: Value
     let values: [Value]
     let title: (Value) -> String
+    private let kit = DesignTokens.shared
 
     var body: some View {
-        Picker(label, selection: $selection) {
-            ForEach(values, id: \.self) { item in
-                Text(title(item)).tag(item)
+        HStack(spacing: kit.md) {
+            Text(label).font(kit.heading)
+            Spacer()
+            Picker(label, selection: $selection) {
+                ForEach(values, id: \.self) { item in
+                    Text(title(item)).tag(item)
+                }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 216)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
     }
 }
 
@@ -44,53 +51,58 @@ struct PetSkinCard: View {
     let pet: Pet
     let language: Language
     @Binding var selection: Pet
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let kit = DesignTokens.shared
 
     var body: some View {
         let selected = pet == selection
-        Button { selection = pet } label: {
-            VStack(spacing: 3) {
+        Button {
+            withAnimation(kit.transition(reduceMotion)) { selection = pet }
+        } label: {
+            VStack(spacing: kit.sm) {
                 Image(nsImage: PetSprites.image(pet, .idle, frame: 0))
-                    .resizable().interpolation(.none).frame(width: 60, height: 36)
-                Text(pet.title(language)).font(.caption.weight(.medium))
+                    .resizable().interpolation(.none).frame(width: 64, height: 44)
+                Text(pet.title(language)).font(kit.caption.weight(.medium))
             }
-            .frame(maxWidth: .infinity).padding(.vertical, 6)
-            .background(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04),
-                        in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 1.5))
+            .frame(maxWidth: .infinity).padding(.vertical, kit.sm)
+            .background(selected ? kit.accent.opacity(0.14) : kit.border.opacity(0.35),
+                        in: RoundedRectangle(cornerRadius: kit.smallRadius))
+            .overlay(RoundedRectangle(cornerRadius: kit.smallRadius)
+                .strokeBorder(selected ? kit.accent : .clear, lineWidth: 1.5))
         }
         .buttonStyle(.plain)
+        .help(PetCatalog.shared.detail(pet, language))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
 struct UpdateBanner: View {
     @ObservedObject var store: PetStore
+    private let kit = DesignTokens.shared
 
     var body: some View {
         let language = store.language
         let available = store.update?.update_available == true
-        let version = store.update?.latest_version ?? ""
-        HStack(spacing: 8) {
-            Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(language.text("업데이트", "Update")).fontWeight(.medium)
-                if available {
-                    Text("TokenPet \(version)").font(.caption)
-                } else if store.update != nil {
-                    Text(language.text("최신 버전입니다", "Up to date")).font(.caption).foregroundStyle(.secondary)
+        SectionCard {
+            HStack(spacing: kit.md) {
+                Image(systemName: "arrow.down.circle.fill").foregroundStyle(kit.indigo)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(language[.update]).font(kit.heading)
+                    if available, let version = store.update?.latest_version {
+                        Text(language.format(.available, version)).font(kit.caption)
+                    } else if store.update != nil {
+                        Text(language[.latest]).font(kit.caption).foregroundStyle(kit.secondary)
+                    }
                 }
-            }
-            Spacer()
-            if store.installing || store.checking {
-                ProgressView().controlSize(.small)
-                Text(store.installing ? language.text("설치 중", "Installing") : language.text("확인 중", "Checking"))
-            } else {
-                Button(available ? language.text("지금 설치", "Install now") : language.text("확인", "Check")) {
-                    store.updateAction()
+                Spacer()
+                if store.installing || store.checking {
+                    ProgressView().controlSize(.small)
+                    Text(language[store.installing ? .installing : .checking])
+                } else {
+                    Button(language[available ? .install : .check]) { store.updateAction() }
+                        .buttonStyle(.borderedProminent).tint(kit.indigo)
+                        .disabled(store.config == nil)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(store.config == nil)
             }
         }
     }

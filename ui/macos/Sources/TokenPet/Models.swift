@@ -40,18 +40,6 @@ enum Provider: Decodable, Equatable {
             self = .custom(try value.decode(Custom.self).custom)
         }
     }
-
-    func title(_ language: Language) -> String {
-        switch self {
-        case .custom(let name): return name
-        case .named("generic_llm"): return language.text("미확인 AI", "Unknown AI")
-        case .named("claude_code"): return "Claude Code"
-        case .named("lm_studio"): return "LM Studio"
-        case .named("open_code"): return "OpenCode"
-        case .named("omp"): return "omp"
-        case .named(let name): return name.replacingOccurrences(of: "_", with: " ").capitalized
-        }
-    }
 }
 
 struct SpeedMeasurement: Decodable, Equatable {
@@ -88,8 +76,6 @@ struct HubConfig: Codable, Equatable {
 
 enum Language: String, Codable {
     case ko, en
-
-    func text(_ ko: String, _ en: String) -> String { self == .ko ? ko : en }
 }
 
 enum Display {

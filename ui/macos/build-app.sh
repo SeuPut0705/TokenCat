@@ -36,6 +36,18 @@ cp Info.plist "$plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$plist"
 plutil -replace CFBundleVersion -string "$version" "$plist"
 plutil -lint "$plist"
+kit="$app/Contents/Resources/kit"
+mkdir -p "$kit"
+for previous in "$kit"/*.json; do
+    if [[ -f "$previous" && ! -f "$root/ui/kit/${previous##*/}" ]]; then
+        rm -f "$previous"
+    fi
+done
+for source in "$root"/ui/kit/*.json; do
+    if [[ -f "$source" ]]; then
+        cp "$source" "$kit/"
+    fi
+done
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 echo "Built $PWD/$app ($version)"

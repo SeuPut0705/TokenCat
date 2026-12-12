@@ -4,13 +4,17 @@ enum Pet: String, CaseIterable {
     case snow, cheese, tuxedo, calico, shiba, fox
 
     func title(_ language: Language) -> String {
+        PetCatalog.shared.title(self, language)
+    }
+
+    func defaultName(_ language: Language) -> String {
         switch self {
-        case .snow: return language.text("스노우", "Snow")
-        case .cheese: return language.text("치즈", "Cheese")
-        case .tuxedo: return language.text("턱시도", "Tuxedo")
-        case .calico: return language.text("삼색이", "Calico")
-        case .shiba: return language.text("시바", "Shiba")
-        case .fox: return language.text("여우", "Fox")
+        case .snow: return language == .ko ? "스노우" : "Snow"
+        case .cheese: return language == .ko ? "치즈" : "Cheese"
+        case .tuxedo: return language == .ko ? "턱시도" : "Tuxedo"
+        case .calico: return language == .ko ? "삼색이" : "Calico"
+        case .shiba: return language == .ko ? "시바" : "Shiba"
+        case .fox: return language == .ko ? "여우" : "Fox"
         }
     }
 
@@ -27,15 +31,19 @@ enum Pet: String, CaseIterable {
     }
 }
 
-enum Motion: CaseIterable {
-    case idle, walk, run, sleep, alert
+enum Motion: String, CaseIterable {
+    case idle, waiting, alert, happy
+    case walk = "working"
+    case run = "hyper"
+    case sleep = "sleeping"
 
     init(mood: String) {
         switch mood {
         case "hyper": self = .run
         case "working": self = .walk
         case "sleeping": self = .sleep
-        case "waiting", "alert": self = .alert
+        case "waiting": self = .waiting
+        case "alert": self = .alert
         default: self = .idle
         }
     }
@@ -46,18 +54,23 @@ enum Motion: CaseIterable {
         case .walk: return 0.14
         case .idle: return 0.42
         case .sleep: return 0.65
-        case .alert: return 0.2
+        case .waiting, .alert: return 0.2
+        case .happy: return 0.09
         }
     }
 }
 
 enum PetSprites {
-    static let width = 30
-    static let height = 18
+    static let width = 32
+    static let height = 22
     static let frames = 8
 
     // Pixels are packed 0xRRGGBBAA. Draw at integer coordinates with a one-pixel silhouette.
     static func grid(_ pet: Pet, _ motion: Motion, frame: Int) -> [UInt32] {
+        PetCatalog.shared.grid(pet, motion, frame: frame)
+    }
+
+    static func fallback(_ pet: Pet, _ motion: Motion, frame: Int) -> [UInt32] {
         var pixels = [UInt32](repeating: 0, count: width * height)
         let (fur, shade, mark) = pet.palette
         let ink: UInt32 = 0x252237
@@ -66,7 +79,7 @@ enum PetSprites {
         let i = frame % frames
         let moving = motion == .walk || motion == .run
         let sleeping = motion == .sleep
-        let jump = motion == .alert && (i == 1 || i == 2)
+        let jump = (motion == .alert || motion == .happy) && (i == 1 || i == 2)
         let bob = moving && i % 4 == 2 ? -1 : 0
         let breath = i >= 3 && i <= 5 ? 1 : 0
         let y = sleeping ? 3 : (jump ? -1 : bob)
@@ -75,7 +88,7 @@ enum PetSprites {
         func line(_ x: Int, _ row: Int, _ length: Int, _ color: UInt32) {
             assert(x > 0 && x + length < width && row > 0 && row < height - 1)
             for column in x..<(x + length) {
-                pixels[row * width + column] = (color << 8) | 0xFF
+                pixels[(row + 2) * width + column + 1] = (color << 8) | 0xFF
             }
         }
 
@@ -154,7 +167,11 @@ enum PetSprites {
         }
         let eyes = pet == .tuxedo ? white : ink
         for x in [19, 24] {
-            if sleeping || (motion == .idle && i == 6) {
+            if motion == .happy {
+                line(x - 1, 8 + head, 2, eyes)
+                line(x - 2, 9 + head, 1, eyes)
+                line(x + 1, 9 + head, 1, eyes)
+            } else if sleeping || (motion == .idle && i == 6) {
                 line(x - 1, 9 + head, 2, eyes)
             } else {
                 line(x, 8 + head, 1, eyes)
@@ -166,7 +183,7 @@ enum PetSprites {
         line(25, 10 + head, 1, blush)
         line(20, 11 + head, pet == .fox || pet == .shiba ? 8 : 5, white)
         line(pet == .fox || pet == .shiba ? 27 : 22, 10 + head, 1, ink)
-        if motion == .alert && i < 5 {
+        if (motion == .alert || motion == .waiting) && i < 5 {
             for row in 1...3 { line(12, row, 1, 0xFFB330) }
             line(12, 5, 1, 0xFFB330)
         }
@@ -184,7 +201,7 @@ enum PetSprites {
 
     @MainActor static func image(_ pet: Pet, _ motion: Motion, frame: Int) -> NSImage {
         let index = frame % frames
-        let key = "\(pet.rawValue)-\(motion)-\(index)"
+        let key = "\(pet.rawValue)-\(motion.rawValue)-\(index)"
         if let image = cache[key] { return image }
         let pixels = grid(pet, motion, frame: index).map { $0.bigEndian }
         let data = pixels.withUnsafeBytes { Data($0) }

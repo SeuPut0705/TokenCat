@@ -11,14 +11,6 @@ enum Theme: String, CaseIterable {
         case .dark: return NSAppearance(named: .darkAqua)
         }
     }
-
-    func title(_ language: Language) -> String {
-        switch self {
-        case .system: return language.text("시스템", "System")
-        case .light: return language.text("라이트", "Light")
-        case .dark: return language.text("다크", "Dark")
-        }
-    }
 }
 
 @MainActor
@@ -49,7 +41,12 @@ final class PetStore: ObservableObject {
         }
     }
 
-    var motion: Motion { Motion(mood: snapshot?.cat_mood ?? "sleeping") }
+    var menuTitle: String { snapshot?.menuTitle ?? "" }
+    var activity: StageActivity {
+        StageActivity(mood: snapshot?.cat_mood ?? "sleeping",
+                      measured: snapshot?.aggregate_measured_tps,
+                      working: snapshot?.working_session_count ?? 0)
+    }
     var language: Language { config?.language ?? .ko }
 
     func start() {
@@ -60,16 +57,19 @@ final class PetStore: ObservableObject {
                     switch result {
                     case .success(let value):
                         if value != self.snapshot {
-                            let changed = self.snapshot?.menuTitle != value.menuTitle ||
-                                self.snapshot?.cat_mood != value.cat_mood
+                            let oldMotion = self.activity.motion
+                            let oldTitle = self.menuTitle
                             self.snapshot = value
                             if let info = value.update, self.update != info { self.update = info }
-                            if changed { self.statusChanged?() }
+                            if oldMotion != self.activity.motion || oldTitle != self.menuTitle {
+                                self.statusChanged?()
+                            }
                         }
                     case .failure(let error):
                         self.problem = error.localizedDescription
                     }
                 }
+                statusChanged?()
             } catch {
                 problem = error.localizedDescription
             }
@@ -85,6 +85,7 @@ final class PetStore: ObservableObject {
             do {
                 try await bridge.save(next)
                 config = next
+                statusChanged?()
             } catch {
                 problem = error.localizedDescription
             }

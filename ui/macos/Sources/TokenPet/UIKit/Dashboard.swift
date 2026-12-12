@@ -1,108 +1,139 @@
 import SwiftUI
 
-struct PetStageCard: View {
-    let pet: Pet
-    let motion: Motion
-    let language: Language
-    let working: Int
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var activity: String {
-        switch motion {
-        case .walk, .run: return language.text("AI \(working)개 작업 중", "\(working) working")
-        case .sleep: return language.text("새 세션을 기다려요", "Waiting for a session")
-        case .idle: return language.text("잠시 쉬고 있어요", "Taking a break")
-        case .alert: return language.text("세션을 확인해 주세요", "Check your sessions")
-        }
-    }
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(pet.title(language)).font(.system(.title3, design: .rounded, weight: .bold))
-                Text(activity).font(.callout).foregroundStyle(.secondary)
-            }
-            Spacer()
-            ZStack(alignment: .bottom) {
-                Ellipse().fill(.primary.opacity(0.1)).frame(width: 68, height: 6)
-                TimelineView(.animation(minimumInterval: motion.interval, paused: reduceMotion)) { time in
-                    let frame = reduceMotion ? 0 : Int(time.date.timeIntervalSince1970 / motion.interval)
-                    Image(nsImage: PetSprites.image(pet, motion, frame: frame))
-                        .resizable().interpolation(.none)
-                        .frame(width: 90, height: 54)
-                }
-                .frame(width: 90, height: 54)
-            }
-            .accessibilityHidden(true)
-        }
-        .padding(.horizontal, 18).padding(.vertical, 10)
-        .background(LinearGradient(colors: [.mint.opacity(0.2), .cyan.opacity(0.08)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 14))
-    }
-}
-
 struct MetricStrip: View {
     let snapshot: HubSnapshot?
     let language: Language
+    private let kit = DesignTokens.shared
 
     var body: some View {
-        PillContainer {
-            HStack(spacing: 8) {
-                metric(language.text("활성 AI", "Active AI"), snapshot.map { String($0.active_session_count) })
+        SectionCard {
+            HStack(spacing: kit.sm) {
+                metric(.active, "sparkles", snapshot.map { String($0.active_session_count) })
                 Divider()
-                metric(language.text("오늘 토큰", "Today’s tokens"),
+                metric(.today, "square.stack.3d.up.fill",
                        snapshot?.total_tokens_today.formatted(.number.notation(.compactName)),
-                       detail: snapshot?.total_cost_usd_today.map { String(format: "$%.2f", $0) } ?? "—")
+                       cost: snapshot?.total_cost_usd_today.map { language.format(.cost, String(format: "$%.2f", $0)) } ?? language[.missing])
                 Divider()
-                metric(language.text("실측 속도", "Speed"), Display.speed(snapshot?.aggregate_measured_tps))
+                metric(.speed, "bolt.fill", Display.speed(snapshot?.aggregate_measured_tps))
             }
-            .frame(height: 51)
+            .frame(height: 45)
         }
     }
 
-    private func metric(_ label: String, _ value: String?, detail: String? = nil) -> some View {
-        VStack(spacing: 2) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value ?? "—").font(.system(.headline, design: .rounded)).monospacedDigit()
-            if let detail { Text(detail).font(.caption2).foregroundStyle(.secondary) }
+    private func metric(_ key: CopyKey, _ icon: String, _ value: String?, cost: String? = nil) -> some View {
+        VStack(spacing: 1) {
+            Label(language[key], systemImage: icon).labelStyle(.titleAndIcon)
+                .font(kit.caption).foregroundStyle(kit.secondary)
+            Text(value ?? language[.missing]).font(kit.heading).monospacedDigit()
+            if let cost { Text(cost).font(kit.caption).foregroundStyle(kit.secondary) }
         }
         .frame(maxWidth: .infinity)
-        .lineLimit(1).minimumScaleFactor(0.8)
+        .lineLimit(1).minimumScaleFactor(0.75)
+    }
+}
+
+struct LiveSessions: View {
+    let snapshot: HubSnapshot?
+    let language: Language
+    private let kit = DesignTokens.shared
+
+    var body: some View {
+        let sessions = snapshot?.sessions.filter { $0.state != "done" } ?? []
+        VStack(alignment: .leading, spacing: kit.sm) {
+            Text(language[.sessions]).font(kit.heading)
+            if sessions.isEmpty {
+                Label(language[.empty], systemImage: "moon.zzz")
+                    .foregroundStyle(kit.secondary)
+                    .frame(maxWidth: .infinity).padding(.vertical, kit.lg)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(sessions) { session in
+                            SessionRow(session: session, language: language)
+                                .frame(height: kit.rowHeight)
+                                .overlay(alignment: .bottom) {
+                                    if session.id != sessions.last?.id { Divider() }
+                                }
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(sessions.count, 5)) * kit.rowHeight)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 struct SessionRow: View {
     let session: SessionRecord
     let language: Language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let kit = DesignTokens.shared
 
-    private var status: (text: String, color: Color) {
+    private var status: (key: CopyKey, color: Color, busy: Bool) {
         switch session.state {
-        case "thinking": return (language.text("생각 중", "Thinking"), .purple)
-        case "working": return (language.text("작업 중", "Working"), .green)
-        case "waiting": return (language.text("응답 대기", "Waiting"), .orange)
-        case "error": return (language.text("오류", "Error"), .red)
-        default: return (language.text("대기 중", "Idle"), .secondary)
+        case "thinking": return (.thinking, kit.violet, true)
+        case "working": return (.working, kit.emerald, true)
+        case "waiting": return (.waiting, kit.gold, false)
+        case "error": return (.error, kit.error, false)
+        default: return (.idle, kit.secondary, false)
         }
     }
 
     var body: some View {
-        HStack(spacing: 9) {
-            Circle().fill(status.color).frame(width: 7, height: 7)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(session.provider.title(language)).fontWeight(.semibold)
+        HStack(spacing: kit.md) {
+            Image(systemName: session.provider.symbol)
+                .foregroundStyle(kit.iconInk)
+                .frame(width: 24, height: 24)
+                .background(session.provider.badge, in: RoundedRectangle(cornerRadius: kit.smallRadius))
+                .overlay(alignment: .bottomTrailing) {
+                    TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion || !status.busy)) { tick in
+                        let alpha = 0.72 + 0.28 * sin(tick.date.timeIntervalSinceReferenceDate * 4)
+                        Circle().fill(status.color)
+                            .opacity(status.busy && !reduceMotion ? alpha : 1)
+                            .frame(width: 7, height: 7)
+                    }
+                    .accessibilityHidden(true)
+                }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(session.provider.title(language)).font(kit.body.weight(.semibold))
                 Text(session.label.isEmpty ? (session.model ?? "") : session.label)
-                    .font(.caption).foregroundStyle(.secondary).truncationMode(.middle)
+                    .font(kit.caption).foregroundStyle(kit.secondary).truncationMode(.middle)
             }
-            Spacer(minLength: 4)
-            VStack(alignment: .trailing, spacing: 3) {
+            Spacer(minLength: kit.sm)
+            VStack(alignment: .trailing, spacing: 1) {
                 Text(session.speed.text).monospacedDigit()
-                Text(status.text).font(.caption).foregroundStyle(.secondary)
+                Text(language[status.key]).font(kit.caption).foregroundStyle(kit.secondary)
             }
             .fixedSize()
         }
         .lineLimit(1)
-        .padding(.vertical, 6).padding(.horizontal, 3)
+        .padding(.horizontal, kit.sm)
         .accessibilityElement(children: .combine)
+    }
+}
+
+private extension Provider {
+    var badge: Color {
+        let palette = DesignTokens.shared
+        switch self {
+        case .named("claude_code"): return palette.claude
+        case .named("codex"): return palette.codex
+        case .named("antigravity"): return palette.antigravity
+        case .named("momo"): return palette.momo
+        default: return palette.neutral
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .named("claude_code"): return "asterisk"
+        case .named("codex"): return "terminal"
+        case .named("antigravity"): return "paperplane.fill"
+        case .named("momo"): return "bubble.left.and.bubble.right.fill"
+        case .named("generic_llm"): return "network"
+        case .named("ollama"), .named("lm_studio"): return "desktopcomputer"
+        default: return "sparkles"
+        }
     }
 }
