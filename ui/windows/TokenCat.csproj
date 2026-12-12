@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <RootNamespace>TokenPet</RootNamespace>
+    <AssemblyName>TokenCat</AssemblyName>
+    <Product>TokenPet</Product>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\..\Cargo.toml')), '(?m)^version\s*=\s*&quot;([0-9.]+)&quot;').Groups[1].Value)</Version>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>embedded</DebugType>
+    <CargoTarget Condition="'$(CARGO_TARGET_DIR)' != ''">$(CARGO_TARGET_DIR)</CargoTarget>
+    <CargoTarget Condition="'$(CargoTarget)' == '' And !Exists('..\..\target\debug\tokencat_ffi.dll') And !Exists('..\..\target\release\tokencat_ffi.dll') And Exists('obj\cargo')">$(MSBuildProjectDirectory)\obj\cargo</CargoTarget>
+    <CargoTarget Condition="'$(CargoTarget)' == ''">$(MSBuildProjectDirectory)\..\..\target</CargoTarget>
+    <NativeDll Condition="'$(NativeDll)' == '' And '$(Configuration)' == 'Release' And Exists('$(CargoTarget)\release\tokencat_ffi.dll')">$(CargoTarget)\release\tokencat_ffi.dll</NativeDll>
+    <NativeDll Condition="'$(NativeDll)' == ''">$(CargoTarget)\debug\tokencat_ffi.dll</NativeDll>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Condition="'$(PublishSingleFile)' == 'true'" Include="$(NativeDll)" LogicalName="tokencat_ffi.dll" />
+    <Content Condition="'$(PublishSingleFile)' != 'true'" Include="$(NativeDll)" Link="tokencat_ffi.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RequireCore" BeforeTargets="PrepareForBuild" Condition="!Exists('$(NativeDll)')">
+    <Error Text="Missing $(NativeDll). Run cargo build -p tokencat-ffi --locked first." />
+  </Target>
+</Project>
