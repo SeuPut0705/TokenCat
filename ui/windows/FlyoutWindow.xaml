@@ -13,5 +13,7 @@
                 <kit:SettingsView x:Name="SettingsPage" Visibility="Collapsed"/>
             </Grid>
         </DockPanel>
+        <kit:ParticleLayer x:Name="Particles" IsHitTestVisible="False"
+                           Visibility="{Binding Visibility, ElementName=Dashboard}"/>
     </Grid>
 </Window>

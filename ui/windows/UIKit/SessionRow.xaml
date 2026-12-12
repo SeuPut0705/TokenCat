@@ -17,14 +17,14 @@
             <TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis" Style="{StaticResource Caption}"
                        FontSize="{DynamicResource TypeTiny}" ToolTip="{Binding Detail}"/>
         </StackPanel>
-        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,0,0,0">
+        <StackPanel x:Name="Status" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,0,0,0" HorizontalAlignment="Left">
             <Grid Width="12" Height="12">
                 <Ellipse x:Name="Pulse" Fill="{Binding Dot}" Opacity="0"/>
                 <Ellipse Width="6" Height="6" Fill="{Binding Dot}"/>
             </Grid>
             <TextBlock Text="{Binding State}" Foreground="{Binding Dot}" Margin="4,0,0,0" FontSize="{DynamicResource TypeCaption}"/>
         </StackPanel>
-        <TextBlock Grid.Column="3" Text="{Binding Rate}" Foreground="{Binding RateColor}"
+        <TextBlock x:Name="RateLabel" Grid.Column="3" Text="{Binding Rate}" Foreground="{Binding RateColor}"
                    VerticalAlignment="Center" HorizontalAlignment="Right" FontWeight="SemiBold"/>
     </Grid>
 </UserControl>

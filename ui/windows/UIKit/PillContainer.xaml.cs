@@ -2,7 +2,11 @@ namespace TokenPet.UIKit;
 
 public partial class PillContainer : UserControl
 {
-    public PillContainer() => InitializeComponent();
+    public PillContainer()
+    {
+        InitializeComponent();
+        Particles.Attach(Stage, Avg, ai: Ai);
+    }
 
     void ClipContent(object sender, SizeChangedEventArgs e)
     {
@@ -13,6 +17,7 @@ public partial class PillContainer : UserControl
     internal void Render(Pet pet, Snapshot snapshot, Metrics metrics)
     {
         Stage.Show(pet, snapshot);
+        Particles.Update(snapshot);
         Ai.Set(snapshot.ActiveSessionCount.ToString(), accent: snapshot.WorkingSessionCount > 0 ? "Mint" : null);
         Cpu.Set($"{metrics.CpuPercent}%");
         Ram.Set($"{metrics.RamPercent}%");

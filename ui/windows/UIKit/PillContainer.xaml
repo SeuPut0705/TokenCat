@@ -24,6 +24,7 @@
             <Border Grid.Column="3" Style="{StaticResource Divider}" HorizontalAlignment="Left"/>
             <Border Grid.Column="4" Style="{StaticResource Divider}" HorizontalAlignment="Left"/>
             <Border Grid.Column="5" Style="{StaticResource Divider}" HorizontalAlignment="Left"/>
+            <kit:ParticleLayer x:Name="Particles" Grid.ColumnSpan="6" Panel.ZIndex="-1" IsHitTestVisible="False"/>
         </Grid>
     </Grid>
 </UserControl>

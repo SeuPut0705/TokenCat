@@ -17,6 +17,7 @@ public partial class FlyoutWindow : Window
     public FlyoutWindow()
     {
         InitializeComponent();
+        Particles.Attach(Header.Stage, Dashboard.Speed, Dashboard);
         Header.Navigate.Click += (_, _) => Page(SettingsPage.Visibility != Visibility.Visible);
         Header.QuickLanguage.Click += (_, _) => LanguageChanged?.Invoke(!TokenPetI18n.English);
         Header.QuickTheme.Click += (_, _) => ThemeChanged?.Invoke(TokenPetTheme.IsDark ? Theme.Light : Theme.Dark);
@@ -48,6 +49,7 @@ public partial class FlyoutWindow : Window
     {
         Header.Stage.Show(pet, snapshot);
         Dashboard.Render(pet, snapshot);
+        Particles.Update(snapshot);
         Operation(snapshot.Update, busy, notice);
     }
 

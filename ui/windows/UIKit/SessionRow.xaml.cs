@@ -26,7 +26,7 @@ public partial class SessionRow : UserControl
     }
 
     internal record Item(string Name, string Detail, string State, Brush Dot, bool Busy,
-        string Rate, Brush RateColor, Brush Background, string Icon);
+        string Rate, Brush RateColor, Brush Background, string Icon, double? SparkIntensity);
 
     internal static Item From(Session session)
     {
@@ -44,6 +44,7 @@ public partial class SessionRow : UserControl
         return new(session.Name, detail, TokenPetI18n.Get(session.State), Brush(dot),
             session.State is "working" or "thinking", session.Rate,
             Brush(session.Speed is { Measured: true } ? "Primary" : "Secondary"), Brush(color),
-            color == "Neutral" ? "ai" : session.Key);
+            color == "Neutral" ? "ai" : session.Key,
+            session.State == "working" ? ParticleLayer.Intensity(session.Speed is { Measured: true } s ? s.OutputTps : null) : null);
     }
 }
