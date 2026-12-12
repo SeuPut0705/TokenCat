@@ -13,6 +13,11 @@ struct MetricStrip: View {
                 metric(.today, "square.stack.3d.up.fill",
                        snapshot?.total_tokens_today.formatted(.number.notation(.compactName)),
                        cost: snapshot?.total_cost_usd_today.map { language.format(.cost, String(format: "$%.2f", $0)) } ?? language[.missing])
+                    .overlay(alignment: .top) {
+                        SourceSparks(source: .tokens(snapshot?.total_tokens_today ?? 0))
+                            .frame(height: 2 * kit.md)
+                            .offset(y: -2 * kit.md)
+                    }
                 Divider()
                 metric(.speed, "bolt.fill", Display.speed(snapshot?.aggregate_measured_tps))
                     .overlay(alignment: .top) {

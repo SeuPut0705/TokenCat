@@ -64,7 +64,15 @@ struct StatusFooter: View {
             Spacer(minLength: 0)
             if showMetrics, let metrics {
                 counter("cpu", metrics.cpu_percent, .cpu)
+                    .overlay(alignment: .top) {
+                        SourceSparks(source: .cpu(metrics.cpu_percent))
+                            .frame(height: 12).offset(y: -12)
+                    }
                 counter("memorychip", metrics.ram_percent, .memory)
+                    .overlay(alignment: .top) {
+                        SourceSparks(source: .ram(metrics.ram_percent))
+                            .frame(height: 12).offset(y: -12)
+                    }
                 counter("internaldrive", metrics.disk_percent, .disk)
                     .foregroundStyle(metrics.disk_percent >= 90 ? kit.amber : kit.secondary)
             }
@@ -75,6 +83,7 @@ struct StatusFooter: View {
             .help(store.language[.quit])
             .buttonStyle(.plain).keyboardShortcut("q")
         }
+        .padding(.top, showMetrics ? max(0, 12 - kit.md) : 0)
         .font(kit.caption).foregroundStyle(kit.secondary)
         .task(id: showMetrics && store.config != nil) {
             guard showMetrics, store.config != nil else { return }
